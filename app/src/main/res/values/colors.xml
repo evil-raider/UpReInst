@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="seed_primary">#1E8E63</color>
+    <color name="status_ok_bg">#1F1E8E63</color>
+    <color name="status_ok_text">#15803D</color>
+    <color name="status_update_bg">#1F2563EB</color>
+    <color name="status_update_text">#2563EB</color>
+    <color name="status_warn_bg">#29D97706</color>
+    <color name="status_warn_text">#B45309</color>
+    <color name="status_err_bg">#22DC2626</color>
+    <color name="status_err_text">#DC2626</color>
+    <color name="pill_neutral_bg">#1F888888</color>
+    <color name="pill_neutral_text">#6B7280</color>
+    <color name="ic_launcher_bg">#132A23</color>
+</resources>

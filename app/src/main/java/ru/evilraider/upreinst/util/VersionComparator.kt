@@ -1,0 +1,86 @@
+package ru.evilraider.upreinst.util
+
+/**
+ * Compares heterogeneous Android/GitHub/4PDA version strings such as:
+ * "v1.4.2", "7-0.7.0", "v8.138-6537c16", "1.61.1.350", "V3.8.3.r520.9605640-release", "26.09", "N-1.1".
+ */
+object VersionComparator {
+
+    private val NUM_REGEX = Regex("\\d+")
+    private val VERSION_IN_TEXT = Regex(
+        """(?i)(?:^|[\s_\-vV/])(\d+(?:\.\d+){1,4})(?:[\s_\-+a-zA-Z0-9.]*|$)"""
+    )
+    private val HASH_SUFFIX = Regex("""-[0-9a-f]{7,40}$""", RegexOption.IGNORE_CASE)
+
+    fun normalize(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        var s = raw.trim()
+        s = s.removePrefix("v").removePrefix("V")
+        s = s.replace(Regex("(?i)(release|debug|foss|standard|arm64-v8a|armeabi-v7a|x86_64|x86|online)"), "")
+        s = s.replace(HASH_SUFFIX, "")
+        s = s.trim('-', '_', '.', ' ')
+        return s
+    }
+
+    /**
+     * Extracts numeric token segments representing the primary semantic version.
+     * Handles Xposed-Modules-Repo tags like "7-0.7.0" (prefers dotted part "0.7.0").
+     */
+    fun extractVersionTokens(raw: String?): List<Int> {
+        val cleaned = normalize(raw)
+        if (cleaned.isBlank()) return emptyList()
+
+        // Prefer a dotted segment if present (e.g., "7-0.7.0" -> "0.7.0", "V3.8.3.r520" -> "3.8.3")
+        val dotted = Regex("""\d+(?:\.\d+)+""").find(cleaned)?.value
+        val candidate = dotted ?: cleaned
+        return NUM_REGEX.findAll(candidate)
+            .take(5)
+            .mapNotNull { it.value.toIntOrNull() }
+            .toList()
+    }
+
+    /**
+     * Returns >0 if [candidate] is newer than [current], 0 if equal, <0 if older.
+     */
+    fun compare(candidate: String?, current: String?): Int {
+        val cNorm = normalize(candidate)
+        val curNorm = normalize(current)
+        if (cNorm.isBlank() && curNorm.isBlank()) return 0
+        if (cNorm.isBlank()) return -1
+        if (curNorm.isBlank()) return 1
+        if (cNorm.equals(curNorm, ignoreCase = true)) return 0
+
+        val cTokens = extractVersionTokens(cNorm)
+        val curTokens = extractVersionTokens(curNorm)
+        if (cTokens.isNotEmpty() && curTokens.isNotEmpty()) {
+            val maxLen = maxOf(cTokens.size, curTokens.size)
+            for (i in 0 until maxLen) {
+                val a = cTokens.getOrElse(i) { 0 }
+                val b = curTokens.getOrElse(i) { 0 }
+                if (a != b) return a.compareTo(b)
+            }
+            return 0
+        }
+        return cNorm.compareTo(curNorm, ignoreCase = true)
+    }
+
+    fun isNewer(candidate: String?, current: String?): Boolean = compare(candidate, current) > 0
+
+    fun isSameVersion(a: String?, b: String?): Boolean {
+        val aTok = extractVersionTokens(a)
+        val bTok = extractVersionTokens(b)
+        if (aTok.isEmpty() || bTok.isEmpty()) {
+            return normalize(a).equals(normalize(b), ignoreCase = true)
+        }
+        val maxLen = maxOf(aTok.size, bTok.size)
+        for (i in 0 until maxLen) {
+            if (aTok.getOrElse(i) { 0 } != bTok.getOrElse(i) { 0 }) return false
+        }
+        return true
+    }
+
+    fun extractFirstVersion(text: String?): String? {
+        if (text.isNullOrBlank()) return null
+        return VERSION_IN_TEXT.find(text)?.groupValues?.getOrNull(1)
+    }
+}

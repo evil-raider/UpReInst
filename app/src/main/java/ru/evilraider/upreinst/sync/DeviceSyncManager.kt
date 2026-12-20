@@ -1,0 +1,333 @@
+package ru.evilraider.upreinst.sync
+
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import ru.evilraider.upreinst.data.AppDatabase
+import ru.evilraider.upreinst.data.AppRecord
+import ru.evilraider.upreinst.data.EntryType
+import ru.evilraider.upreinst.data.InstallState
+import ru.evilraider.upreinst.data.SourceType
+import ru.evilraider.upreinst.data.UpdatePolicy
+import ru.evilraider.upreinst.root.RootShell
+import ru.evilraider.upreinst.util.AppLog
+
+data class SyncSummary(
+    val addedApps: Int,
+    val updatedApps: Int,
+    val markedNotInstalled: Int,
+    val syncedModules: Int,
+    val rootError: String? = null
+)
+
+class DeviceSyncManager(
+    private val context: Context,
+    private val db: AppDatabase
+) {
+
+    fun syncAll(): SyncSummary {
+        val pm = context.packageManager
+        val existingById = db.getAllRecords().associateBy { it.id }.toMutableMap()
+        val existingByPkg = db.getAllRecords()
+            .filter { it.packageOrModuleId.isNotBlank() && it.entryType == EntryType.APP }
+            .associateBy { it.packageOrModuleId }
+            .toMutableMap()
+        val existingByMod = db.getAllRecords()
+            .filter { it.packageOrModuleId.isNotBlank() && it.entryType == EntryType.KERNELSU_MODULE }
+            .associateBy { it.packageOrModuleId }
+            .toMutableMap()
+
+        val installedApps = getInstalledUserApps(pm)
+        val seenAppPkgs = mutableSetOf<String>()
+        var added = 0
+        var updated = 0
+        var notInstalled = 0
+        var syncedModules = 0
+        val toUpsert = mutableListOf<AppRecord>()
+
+        for (pkgInfo in installedApps) {
+            val pkg = pkgInfo.packageName
+            if (pkg == context.packageName) continue
+            seenAppPkgs.add(pkg)
+            val label = pkgInfo.applicationInfo?.loadLabel(pm)?.toString()?.trim().orEmpty().ifBlank { pkg }
+            val verName = pkgInfo.versionName.orEmpty()
+            val verCode = getVersionCode(pkgInfo)
+            val detectedSource = detectInstallerSource(pm, pkg)
+            val existing = existingByPkg[pkg]
+
+            if (existing != null) {
+                val upgradedSource = if (existing.sourceType == SourceType.UNKNOWN &&
+                    detectedSource != SourceType.UNKNOWN
+                ) detectedSource else existing.sourceType
+                val upgradedUrl = if (existing.sourceUrl.isBlank() && upgradedSource != SourceType.UNKNOWN) {
+                    buildStoreUrl(upgradedSource, pkg)
+                } else existing.sourceUrl
+                val resolvedUnknown = existing.sourceType == SourceType.UNKNOWN &&
+                    upgradedSource != SourceType.UNKNOWN
+                val changed = existing.installedVersion != verName ||
+                    existing.installedVersionCode != verCode ||
+                    existing.installState != InstallState.INSTALLED ||
+                    existing.sourceType != upgradedSource ||
+                    existing.sourceUrl != upgradedUrl
+
+                if (changed) {
+                    val rec = existing.copy(
+                        displayName = existing.displayName.ifBlank { label },
+                        installedVersion = verName,
+                        installedVersionCode = verCode,
+                        installState = InstallState.INSTALLED,
+                        sourceType = upgradedSource,
+                        sourceUrl = upgradedUrl,
+                        hasAutoUpdateReady = if (existing.latestVersion.isNotBlank() &&
+                            ru.evilraider.upreinst.util.VersionComparator.isNewer(existing.latestVersion, verName)
+                        ) existing.hasAutoUpdateReady else false,
+                        needsManualReview = if (resolvedUnknown) false else existing.needsManualReview,
+                        manualReason = if (resolvedUnknown || existing.manualReason == "Не установлено") "" else existing.manualReason,
+                        lastUpdatedAtEpochMs = System.currentTimeMillis()
+                    )
+                    toUpsert.add(rec)
+                    updated++
+                }
+            } else {
+                // New app — add automatically and silently!
+                val url = buildStoreUrl(detectedSource, pkg)
+                val isUnknown = detectedSource == SourceType.UNKNOWN
+                val newRec = AppRecord(
+                    id = "app:$pkg",
+                    displayName = label,
+                    packageOrModuleId = pkg,
+                    entryType = EntryType.APP,
+                    sourceType = detectedSource,
+                    sourceUrl = url,
+                    updatePolicy = if (detectedSource == SourceType.GOOGLE_PLAY || detectedSource == SourceType.RUSTORE) {
+                        UpdatePolicy.MANUAL
+                    } else UpdatePolicy.MANUAL,
+                    installedVersion = verName,
+                    installedVersionCode = verCode,
+                    installState = InstallState.INSTALLED,
+                    needsManualReview = isUnknown,
+                    manualReason = if (isUnknown) "Неизвестный источник — укажи ссылку" else "",
+                    addedAtEpochMs = System.currentTimeMillis(),
+                    lastUpdatedAtEpochMs = System.currentTimeMillis()
+                )
+                toUpsert.add(newRec)
+                added++
+            }
+        }
+
+        // Also check seeded APP records that might be system/updated-system apps
+        for ((pkg, existing) in existingByPkg) {
+            if (pkg in seenAppPkgs) continue
+            val info = runCatching { pm.getPackageInfo(pkg, 0) }.getOrNull()
+            if (info != null) {
+                val verName = info.versionName.orEmpty()
+                val verCode = getVersionCode(info)
+                if (existing.installState != InstallState.INSTALLED || existing.installedVersion != verName) {
+                    toUpsert.add(
+                        existing.copy(
+                            installedVersion = verName,
+                            installedVersionCode = verCode,
+                            installState = InstallState.INSTALLED,
+                            manualReason = if (existing.manualReason == "Не установлено") "" else existing.manualReason
+                        )
+                    )
+                    updated++
+                }
+            } else if (existing.installState != InstallState.NOT_INSTALLED) {
+                toUpsert.add(
+                    existing.copy(
+                        installState = InstallState.NOT_INSTALLED,
+                        needsManualReview = true,
+                        manualReason = "Не установлено",
+                        hasAutoUpdateReady = false
+                    )
+                )
+                notInstalled++
+            }
+        }
+
+        // KernelSU Modules (Root-only)
+        var rootError: String? = null
+        val modRes = RootShell.listKernelSuModules()
+        if (modRes.isSuccess) {
+            val modules = modRes.getOrThrow()
+            val seenModIds = mutableSetOf<String>()
+            for (mod in modules) {
+                seenModIds.add(mod.id)
+                syncedModules++
+                val existing = existingByMod[mod.id]
+                    ?: existingByMod.values.firstOrNull {
+                        it.displayName.contains(mod.name, ignoreCase = true) ||
+                            it.packageOrModuleId.equals(mod.id, ignoreCase = true)
+                    }
+                if (existing != null) {
+                    toUpsert.add(
+                        existing.copy(
+                            packageOrModuleId = mod.id,
+                            installedVersion = mod.version,
+                            installedVersionCode = mod.versionCode,
+                            installState = InstallState.INSTALLED,
+                            manualReason = if (existing.manualReason == "Не установлено") "" else existing.manualReason
+                        )
+                    )
+                } else {
+                    toUpsert.add(
+                        AppRecord(
+                            id = "mod:${mod.id}",
+                            displayName = mod.name,
+                            packageOrModuleId = mod.id,
+                            entryType = EntryType.KERNELSU_MODULE,
+                            sourceType = SourceType.UNKNOWN,
+                            updatePolicy = UpdatePolicy.MANUAL,
+                            note = mod.description,
+                            installedVersion = mod.version,
+                            installedVersionCode = mod.versionCode,
+                            installState = InstallState.INSTALLED,
+                            needsManualReview = true,
+                            manualReason = "Неизвестный источник модуля — укажи ссылку"
+                        )
+                    )
+                    added++
+                }
+            }
+            for ((modId, existing) in existingByMod) {
+                if (modId !in seenModIds && existing.installState != InstallState.NOT_INSTALLED) {
+                    toUpsert.add(
+                        existing.copy(
+                            installState = InstallState.NOT_INSTALLED,
+                            needsManualReview = true,
+                            manualReason = "Не установлено"
+                        )
+                    )
+                    notInstalled++
+                }
+            }
+        } else {
+            rootError = modRes.exceptionOrNull()?.message
+        }
+
+        if (toUpsert.isNotEmpty()) {
+            db.upsertAll(toUpsert.distinctBy { it.id })
+        }
+
+        AppLog.log(
+            "Sync",
+            "added=$added updated=$updated notInstalled=$notInstalled modules=$syncedModules" +
+                (rootError?.let { " rootErr=$it" } ?: "")
+        )
+        return SyncSummary(added, updated, notInstalled, syncedModules, rootError)
+    }
+
+    fun handleSinglePackageAdded(pkg: String) {
+        if (pkg == context.packageName) return
+        val pm = context.packageManager
+        val info = runCatching { pm.getPackageInfo(pkg, 0) }.getOrNull() ?: return
+        val label = info.applicationInfo?.loadLabel(pm)?.toString()?.trim().orEmpty().ifBlank { pkg }
+        val verName = info.versionName.orEmpty()
+        val verCode = getVersionCode(info)
+        val detected = detectInstallerSource(pm, pkg)
+        val existing = db.getByPackageOrModuleId(pkg)
+
+        if (existing != null) {
+            val newSource = if (existing.sourceType == SourceType.UNKNOWN && detected != SourceType.UNKNOWN) {
+                detected
+            } else existing.sourceType
+            val newUrl = if (existing.sourceUrl.isBlank() && newSource != SourceType.UNKNOWN) {
+                buildStoreUrl(newSource, pkg)
+            } else existing.sourceUrl
+            val resolved = existing.sourceType == SourceType.UNKNOWN && newSource != SourceType.UNKNOWN
+            db.upsert(
+                existing.copy(
+                    installedVersion = verName,
+                    installedVersionCode = verCode,
+                    installState = InstallState.INSTALLED,
+                    sourceType = newSource,
+                    sourceUrl = newUrl,
+                    hasAutoUpdateReady = false,
+                    needsManualReview = if (resolved) false else existing.needsManualReview,
+                    manualReason = if (resolved || existing.manualReason == "Не установлено") "" else existing.manualReason,
+                    lastUpdatedAtEpochMs = System.currentTimeMillis()
+                )
+            )
+            AppLog.log("PkgEvent", "Updated $pkg -> $verName ($newSource)")
+        } else {
+            // Add silently to DB; known store keeps silent, unknown waits for manual cycle
+            val isUnknown = detected == SourceType.UNKNOWN
+            db.upsert(
+                AppRecord(
+                    id = "app:$pkg",
+                    displayName = label,
+                    packageOrModuleId = pkg,
+                    entryType = EntryType.APP,
+                    sourceType = detected,
+                    sourceUrl = buildStoreUrl(detected, pkg),
+                    updatePolicy = UpdatePolicy.MANUAL,
+                    installedVersion = verName,
+                    installedVersionCode = verCode,
+                    installState = InstallState.INSTALLED,
+                    needsManualReview = isUnknown,
+                    manualReason = if (isUnknown) "Неизвестный источник — укажи ссылку" else "",
+                    addedAtEpochMs = System.currentTimeMillis(),
+                    lastUpdatedAtEpochMs = System.currentTimeMillis()
+                )
+            )
+            AppLog.log("PkgEvent", "Auto-added $pkg ($detected)")
+        }
+    }
+
+    fun handleSinglePackageRemoved(pkg: String) {
+        val existing = db.getByPackageOrModuleId(pkg) ?: return
+        db.upsert(
+            existing.copy(
+                installState = InstallState.NOT_INSTALLED,
+                needsManualReview = true,
+                manualReason = "Не установлено",
+                hasAutoUpdateReady = false
+            )
+        )
+        AppLog.log("PkgEvent", "Marked NOT_INSTALLED: $pkg")
+    }
+
+    private fun getInstalledUserApps(pm: PackageManager): List<PackageInfo> {
+        val all = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getInstalledPackages(0)
+        }
+        return all.filter { pi ->
+            val ai = pi.applicationInfo ?: return@filter false
+            val isSystem = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            val isUpdatedSystem = (ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+            !isSystem || isUpdatedSystem
+        }
+    }
+
+    fun detectInstallerSource(pm: PackageManager, pkg: String): SourceType {
+        val installer = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                pm.getInstallSourceInfo(pkg).installingPackageName
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstallerPackageName(pkg)
+            }
+        }.getOrNull().orEmpty()
+        return when (installer) {
+            "com.android.vending" -> SourceType.GOOGLE_PLAY
+            "ru.vk.store" -> SourceType.RUSTORE
+            else -> SourceType.UNKNOWN
+        }
+    }
+
+    private fun buildStoreUrl(source: SourceType, pkg: String): String = when (source) {
+        SourceType.GOOGLE_PLAY -> "https://play.google.com/store/apps/details?id=$pkg"
+        SourceType.RUSTORE -> "https://www.rustore.ru/catalog/app/$pkg"
+        else -> ""
+    }
+
+    private fun getVersionCode(pi: PackageInfo): Long =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pi.longVersionCode
+        else @Suppress("DEPRECATION") pi.versionCode.toLong()
+}

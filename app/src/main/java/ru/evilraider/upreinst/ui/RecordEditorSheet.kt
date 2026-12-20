@@ -1,0 +1,226 @@
+package ru.evilraider.upreinst.ui
+
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ArrayAdapter
+import android.widget.Toast
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.bottomsheet.BottomSheetDialogFragment
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import ru.evilraider.upreinst.UpReInstApp
+import ru.evilraider.upreinst.data.AppRecord
+import ru.evilraider.upreinst.data.EntryType
+import ru.evilraider.upreinst.data.InstallState
+import ru.evilraider.upreinst.data.SourceType
+import ru.evilraider.upreinst.data.UpdatePolicy
+import ru.evilraider.upreinst.databinding.SheetEditRecordBinding
+import ru.evilraider.upreinst.net.SourceClients
+import ru.evilraider.upreinst.net.UpdateEngine
+import ru.evilraider.upreinst.util.LinkLauncher
+import java.util.UUID
+
+class RecordEditorSheet : BottomSheetDialogFragment() {
+
+    private var _binding: SheetEditRecordBinding? = null
+    private val b get() = _binding!!
+
+    private var existing: AppRecord? = null
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
+        _binding = SheetEditRecordBinding.inflate(inflater, container, false)
+        return b.root
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        val app = requireActivity().application as UpReInstApp
+        val id = arguments?.getString(ARG_RECORD_ID)
+        existing = id?.let { app.db.getById(it) }
+        val rec = existing
+
+        val entryTypes = EntryType.entries
+        val sourceTypes = SourceType.entries
+        val policies = UpdatePolicy.entries
+
+        b.spinnerEntryType.adapter = ArrayAdapter(
+            requireContext(), android.R.layout.simple_spinner_dropdown_item, entryTypes.map { it.label }
+        )
+        b.spinnerSourceType.adapter = ArrayAdapter(
+            requireContext(), android.R.layout.simple_spinner_dropdown_item, sourceTypes.map { it.label }
+        )
+        b.spinnerPolicy.adapter = ArrayAdapter(
+            requireContext(), android.R.layout.simple_spinner_dropdown_item, policies.map { it.label }
+        )
+
+        if (rec != null) {
+            b.sheetTitle.text = rec.displayName
+            val statusLines = buildList {
+                add("Статус: ${rec.installState.label}")
+                if (rec.installedVersion.isNotBlank()) add("Уст.: ${rec.installedVersion}")
+                if (rec.latestVersion.isNotBlank()) add("Посл.: ${rec.latestVersion}")
+                if (rec.latestUpstreamVersion.isNotBlank()) add("Апстрим: ${rec.latestUpstreamVersion}")
+                if (rec.manualReason.isNotBlank()) add("Ручн.: ${rec.manualReason}")
+                if (rec.lastError.isNotBlank()) add("Ошибка: ${rec.lastError}")
+                if (rec.deferredUntilManualCycle) add("Отложено до след. ревизии")
+            }
+            b.sheetStatus.text = statusLines.joinToString(" • ")
+
+            b.editName.setText(rec.displayName)
+            b.editPackage.setText(rec.packageOrModuleId)
+            b.spinnerEntryType.setSelection(entryTypes.indexOf(rec.entryType))
+            b.spinnerSourceType.setSelection(sourceTypes.indexOf(rec.sourceType))
+            b.spinnerPolicy.setSelection(policies.indexOf(rec.updatePolicy))
+            b.editSourceUrl.setText(rec.sourceUrl)
+            b.editBackupUrl.setText(rec.backupSourceUrl)
+            b.editUpstreamRepo.setText(rec.upstreamRepo)
+            b.editAssetRegex.setText(rec.assetRegex)
+            b.editFourPdaKeyword.setText(rec.fourPdaKeyword)
+            b.editNote.setText(rec.note)
+
+            if (rec.upstreamRepo.isNotBlank()) {
+                b.btnSheetUpstream.visibility = View.VISIBLE
+                b.btnSheetUpstream.setOnClickListener {
+                    val url = rec.upstreamCompareUrl()
+                    if (url.isNotBlank()) LinkLauncher.openUrl(requireContext(), url)
+                }
+            }
+            b.btnSheetDefer.text = if (rec.deferredUntilManualCycle) "Вернуть в очередь" else "Отложить"
+            b.btnSheetOpen.setOnClickListener {
+                LinkLauncher.openRecord(requireContext(), buildRecordFromForm(rec.id))
+                    .onFailure { toast("Ошибка: ${it.message}") }
+            }
+            b.btnSheetCheck.setOnClickListener {
+                val updatedInput = buildRecordFromForm(rec.id)
+                app.db.upsert(updatedInput)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    toast("Проверяю…")
+                    val checked = withContext(Dispatchers.IO) {
+                        UpdateEngine(app, app.db, app.settings).checkRecord(updatedInput)
+                    }
+                    val msg = checked.lastError.ifBlank {
+                        checked.manualReason.ifBlank {
+                            if (checked.hasAutoUpdateReady) "Доступна обнова: ${checked.latestVersion}"
+                            else "Проверено: ${checked.latestVersion.ifBlank { "ок" }}"
+                        }
+                    }
+                    toast(msg)
+                    dismissAllowingStateLoss()
+                }
+            }
+            b.btnSheetInstall.setOnClickListener {
+                val updatedInput = buildRecordFromForm(rec.id)
+                app.db.upsert(updatedInput)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    toast("Скачиваю и ставлю через Root…")
+                    val res = withContext(Dispatchers.IO) {
+                        UpdateEngine(app, app.db, app.settings).installRecordViaRoot(updatedInput)
+                    }
+                    res.onSuccess {
+                        toast("Установлено: ${it.displayName}")
+                        dismissAllowingStateLoss()
+                    }.onFailure {
+                        toast("Ошибка Root-установки: ${it.message}")
+                    }
+                }
+            }
+            b.btnSheetDefer.setOnClickListener {
+                val newDefer = !rec.deferredUntilManualCycle
+                app.db.upsert(
+                    rec.copy(
+                        deferredUntilManualCycle = newDefer,
+                        deferredAtEpochMs = if (newDefer) System.currentTimeMillis() else 0L
+                    )
+                )
+                toast(if (newDefer) "Отложено до следующей ручной ревизии" else "Возвращено в ручную очередь")
+                dismissAllowingStateLoss()
+            }
+            b.btnSheetDelete.setOnClickListener {
+                app.db.delete(rec.id)
+                toast("Удалено из базы")
+                dismissAllowingStateLoss()
+            }
+        } else {
+            b.sheetTitle.text = "Новая запись"
+            b.sheetStatus.text = "Укажи имя и источник"
+            b.btnSheetOpen.visibility = View.GONE
+            b.btnSheetCheck.visibility = View.GONE
+            b.btnSheetInstall.visibility = View.GONE
+            b.btnSheetDefer.visibility = View.GONE
+            b.btnSheetDelete.visibility = View.GONE
+            b.spinnerSourceType.setSelection(sourceTypes.indexOf(SourceType.GITHUB))
+        }
+
+        b.btnSheetSave.setOnClickListener {
+            val savedId = existing?.id ?: "custom:${UUID.randomUUID().toString().take(8)}"
+            val record = buildRecordFromForm(savedId)
+            if (record.displayName.isBlank()) {
+                toast("Укажи название")
+                return@setOnClickListener
+            }
+            app.db.upsert(record)
+            toast("Сохранено")
+            dismissAllowingStateLoss()
+        }
+    }
+
+    private fun buildRecordFromForm(id: String): AppRecord {
+        val base = existing
+        val entryType = EntryType.entries.getOrElse(b.spinnerEntryType.selectedItemPosition) { EntryType.APP }
+        val sourceType = SourceType.entries.getOrElse(b.spinnerSourceType.selectedItemPosition) { SourceType.UNKNOWN }
+        val policy = UpdatePolicy.entries.getOrElse(b.spinnerPolicy.selectedItemPosition) { UpdatePolicy.AUTO }
+        val srcUrl = b.editSourceUrl.text?.toString()?.trim().orEmpty()
+        val backupUrl = b.editBackupUrl.text?.toString()?.trim().orEmpty()
+        val upRepo = b.editUpstreamRepo.text?.toString()?.trim().orEmpty()
+        val forkRepo = if (sourceType == SourceType.GITHUB) {
+            SourceClients.extractGitHubOwnerRepo(srcUrl).orEmpty()
+        } else base?.forkRepo.orEmpty()
+
+        val sourceFixed = base != null && base.sourceType == SourceType.UNKNOWN && sourceType != SourceType.UNKNOWN
+
+        return (base ?: AppRecord(id = id, displayName = "")).copy(
+            id = id,
+            displayName = b.editName.text?.toString()?.trim().orEmpty(),
+            packageOrModuleId = b.editPackage.text?.toString()?.trim().orEmpty(),
+            entryType = entryType,
+            sourceType = sourceType,
+            sourceUrl = srcUrl,
+            backupSourceUrl = backupUrl,
+            isLlmFork = upRepo.isNotBlank() || (base?.isLlmFork == true),
+            forkRepo = forkRepo,
+            upstreamRepo = upRepo,
+            assetRegex = b.editAssetRegex.text?.toString()?.trim().orEmpty(),
+            fourPdaKeyword = b.editFourPdaKeyword.text?.toString()?.trim().orEmpty(),
+            updatePolicy = policy,
+            note = b.editNote.text?.toString()?.trim().orEmpty(),
+            installState = base?.installState ?: InstallState.UNKNOWN,
+            needsManualReview = if (sourceFixed) false else (base?.needsManualReview ?: false),
+            manualReason = if (sourceFixed) "" else base?.manualReason.orEmpty()
+        )
+    }
+
+    private fun toast(msg: String) {
+        if (isAdded) Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onDestroyView() {
+        _binding = null
+        super.onDestroyView()
+    }
+
+    companion object {
+        private const val ARG_RECORD_ID = "record_id"
+
+        fun newInstance(recordId: String?): RecordEditorSheet = RecordEditorSheet().apply {
+            arguments = Bundle().apply {
+                if (recordId != null) putString(ARG_RECORD_ID, recordId)
+            }
+        }
+    }
+}

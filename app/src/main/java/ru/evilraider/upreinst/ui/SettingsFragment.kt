@@ -1,0 +1,300 @@
+package ru.evilraider.upreinst.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import ru.evilraider.upreinst.BuildConfig
+import ru.evilraider.upreinst.UpReInstApp
+import ru.evilraider.upreinst.backup.BackupManager
+import ru.evilraider.upreinst.backup.GoogleDriveClient
+import ru.evilraider.upreinst.data.QueueMode
+import ru.evilraider.upreinst.databinding.FragmentSettingsBinding
+import ru.evilraider.upreinst.net.UpdateEngine
+import ru.evilraider.upreinst.sync.DeviceSyncManager
+import ru.evilraider.upreinst.util.AppLog
+import ru.evilraider.upreinst.util.LinkLauncher
+import ru.evilraider.upreinst.work.WorkScheduler
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class SettingsFragment : Fragment() {
+
+    private var _binding: FragmentSettingsBinding? = null
+    private val b get() = _binding!!
+
+    private val dateFmt = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault())
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
+        _binding = FragmentSettingsBinding.inflate(inflater, container, false)
+        return b.root
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        val app = requireActivity().application as UpReInstApp
+        loadFromSettings(app)
+
+        b.btnSync.setOnClickListener {
+            runBusy("Синхронизация софта…") {
+                val res = DeviceSyncManager(app, app.db).syncAll()
+                "Новых: ${res.addedApps} • Обн.: ${res.updatedApps} • Нет: ${res.markedNotInstalled} • KSU: ${res.syncedModules}" +
+                    (res.rootError?.let { "\nRoot: $it" } ?: "")
+            }
+        }
+        b.btnCheckAll.setOnClickListener {
+            runBusy("Проверка обновлений…") {
+                val all = UpdateEngine(app, app.db, app.settings).checkAll()
+                val ready = all.count { it.hasAutoUpdateReady }
+                val up = all.count { it.upstreamUpdateAvailable }
+                val errs = all.count { it.lastError.isNotBlank() }
+                "Проверено: ${all.size} • Автообн.: $ready • Форки: $up • Ошибок: $errs"
+            }
+        }
+        b.btnAutoUpdateNow.setOnClickListener {
+            runBusy("Запуск автообновления (Root)…") {
+                val r = UpdateEngine(app, app.db, app.settings).runAutoUpdateCycle()
+                "Проверено: ${r.checked} • Установлено: ${r.installed} • Сбоев: ${r.failed.size}"
+            }
+        }
+        b.btnAddManual.setOnClickListener {
+            RecordEditorSheet.newInstance(null).show(parentFragmentManager, "add")
+        }
+        b.btnStartManualQueue.setOnClickListener {
+            val items = app.db.getAllRecords().filter { it.shouldAppearInManualQueue() && it.effectiveOpenUrl().isNotBlank() }
+            if (items.isEmpty()) {
+                toast("Ручная очередь пуста (нет записей со ссылками)")
+            } else {
+                app.queueManager.startQueue(items, QueueMode.MANUAL_REVIEW)
+            }
+        }
+        b.btnStartFullQueue.setOnClickListener {
+            val items = app.db.getAllRecords().filter {
+                !it.isEligibleForAutoInstall() && it.effectiveOpenUrl().isNotBlank()
+            }
+            if (items.isEmpty()) {
+                toast("Нет ручных записей со ссылками для конвейера")
+            } else {
+                app.queueManager.startQueue(items, QueueMode.REINSTALL)
+            }
+        }
+        b.btnBackupNow.setOnClickListener {
+            saveSettings(app, silent = true)
+            runBusy("Создание бэкапа ZIP…") {
+                val res = BackupManager(app, app.db, app.settings).createBackup(uploadToDrive = true)
+                res.fold(
+                    onSuccess = {
+                        buildString {
+                            append("Локально: ${it.localZip.name}")
+                            append(if (it.includesLawndesk) " • Lawndesk OK" else " • без Lawndesk (${it.lawndeskError ?: "выкл"})")
+                            if (app.settings.isDriveConnected()) {
+                                append(if (it.driveUploaded) " • Drive OK" else " • Drive сбой: ${it.driveError}")
+                            }
+                        }
+                    },
+                    onFailure = { "Ошибка бэкапа: ${it.message}" }
+                )
+            }
+        }
+        b.btnRestoreBackup.setOnClickListener { showRestoreDialog(app) }
+        b.btnFourPdaLogin.setOnClickListener {
+            startActivity(Intent(requireContext(), FourPdaLoginActivity::class.java))
+        }
+        b.btnShowLog.setOnClickListener {
+            AlertDialog.Builder(requireContext())
+                .setTitle("Лог UpReInst")
+                .setMessage(AppLog.dump().ifBlank { "Лог пока пуст" })
+                .setPositiveButton("Закрыть", null)
+                .setNeutralButton("Очистить") { _, _ -> AppLog.clear() }
+                .show()
+        }
+        b.btnOverlayPerm.setOnClickListener {
+            val uri = Uri.parse("package:${requireContext().packageName}")
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, uri))
+        }
+        b.btnDriveConnect.setOnClickListener {
+            saveSettings(app, silent = true)
+            if (app.settings.isDriveConnected()) {
+                app.settings.clearDriveAuth()
+                loadFromSettings(app)
+                toast("Google Диск отключён")
+            } else {
+                runCatching {
+                    val authUrl = GoogleDriveClient(app.settings).buildAuthUrl()
+                    LinkLauncher.openUrl(requireContext(), authUrl).getOrThrow()
+                }.onFailure {
+                    toast("Ошибка: ${it.message}")
+                }
+            }
+        }
+        b.btnDriveGuide.setOnClickListener { showDriveGuideDialog() }
+        b.btnSaveSettings.setOnClickListener { saveSettings(app, silent = false) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val app = requireActivity().application as UpReInstApp
+        if (_binding != null) refreshSummary(app)
+    }
+
+    private fun loadFromSettings(app: UpReInstApp) {
+        val s = app.settings
+        b.switchAutoUpdate.isChecked = s.autoUpdateEnabled
+        b.switchWifiOnly.isChecked = s.wifiOnlyAutoUpdate
+        b.switchManualNotify.isChecked = s.manualReviewNotifyEnabled
+        b.switchAutoBackup.isChecked = s.autoBackupEnabled
+        b.editAutoDays.setText(s.autoUpdateIntervalDays.toString())
+        b.editManualDays.setText(s.manualReviewIntervalDays.toString())
+        b.editBackupDays.setText(s.backupIntervalDays.toString())
+        b.editKeepCount.setText(s.backupKeepCount.toString())
+        b.switchIncludeLawndesk.isChecked = s.backupIncludeLawndesk
+        b.editLauncherPkg.setText(s.launcherPackage)
+        b.editReturnDelay.setText(s.autoReturnDelayMs.toString())
+        b.editDriveClientId.setText(s.driveClientId)
+        b.editGithubToken.setText(s.githubToken)
+        b.versionFooter.text = "UpReInst v${BuildConfig.VERSION_NAME} (Root-only)"
+        refreshSummary(app)
+    }
+
+    private fun refreshSummary(app: UpReInstApp) {
+        val s = app.settings
+        fun fmt(ts: Long) = if (ts > 0L) dateFmt.format(Date(ts)) else "—"
+        val localCount = BackupManager(app, app.db, s).listLocalBackups().size
+        b.statusSummary.text =
+            "Автообн.: ${fmt(s.lastAutoUpdateEpochMs)} • Ручн.: ${fmt(s.lastManualNotifyEpochMs)}\n" +
+            "Бэкап: ${fmt(s.lastBackupEpochMs)} (лок. $localCount/${s.backupKeepCount}) • Drive: ${fmt(s.lastDriveBackupEpochMs)}\n" +
+            "4PDA куки: ${if (s.fourPdaCookie.isNotBlank()) "сохранены" else "нет"} • Overlay: ${if (app.queueManager.canDrawOverlays()) "OK" else "нет права"}"
+        b.driveStatusText.text = if (s.isDriveConnected()) {
+            "Подключён: ${s.driveConnectedEmail.ifBlank { "OAuth OK" }}"
+        } else {
+            "Не подключён (требуется Client ID из Google Cloud)"
+        }
+        b.btnDriveConnect.text = if (s.isDriveConnected()) "Отключить Диск" else "Подключить Диск"
+    }
+
+    private fun saveSettings(app: UpReInstApp, silent: Boolean) {
+        val s = app.settings
+        s.autoUpdateEnabled = b.switchAutoUpdate.isChecked
+        s.wifiOnlyAutoUpdate = b.switchWifiOnly.isChecked
+        s.manualReviewNotifyEnabled = b.switchManualNotify.isChecked
+        s.autoBackupEnabled = b.switchAutoBackup.isChecked
+        s.autoUpdateIntervalDays = b.editAutoDays.text?.toString()?.toIntOrNull() ?: 14
+        s.manualReviewIntervalDays = b.editManualDays.text?.toString()?.toIntOrNull() ?: 30
+        s.backupIntervalDays = b.editBackupDays.text?.toString()?.toIntOrNull() ?: 14
+        s.backupKeepCount = b.editKeepCount.text?.toString()?.toIntOrNull() ?: 12
+        s.backupIncludeLawndesk = b.switchIncludeLawndesk.isChecked
+        s.launcherPackage = b.editLauncherPkg.text?.toString().orEmpty()
+        s.autoReturnDelayMs = b.editReturnDelay.text?.toString()?.toLongOrNull() ?: 1500L
+        s.driveClientId = b.editDriveClientId.text?.toString().orEmpty()
+        s.githubToken = b.editGithubToken.text?.toString().orEmpty()
+        WorkScheduler.scheduleAll(app, s)
+        refreshSummary(app)
+        if (!silent) toast("Настройки сохранены, расписание обновлено")
+    }
+
+    private fun showRestoreDialog(app: UpReInstApp) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val bm = BackupManager(app, app.db, app.settings)
+            val localFiles = bm.listLocalBackups()
+            val driveFiles = if (app.settings.isDriveConnected()) {
+                withContext(Dispatchers.IO) {
+                    GoogleDriveClient(app.settings).listBackups().getOrDefault(emptyList())
+                }
+            } else emptyList()
+
+            val labels = mutableListOf<String>()
+            val actions = mutableListOf<() -> Unit>()
+
+            for (f in localFiles) {
+                labels.add("[Лок.] ${f.name} (${f.length() / 1024} KB)")
+                actions.add { confirmRestore(app, f, isDriveId = null) }
+            }
+            for (df in driveFiles) {
+                labels.add("[Drive] ${df.name} (${df.sizeBytes / 1024} KB)")
+                actions.add { confirmRestore(app, null, isDriveId = df.id) }
+            }
+
+            if (labels.isEmpty()) {
+                toast("Бэкапов пока нет")
+                return@launch
+            }
+            AlertDialog.Builder(requireContext())
+                .setTitle("Выбери копию для восстановления")
+                .setItems(labels.toTypedArray()) { _, idx -> actions[idx].invoke() }
+                .setNegativeButton("Отмена", null)
+                .show()
+        }
+    }
+
+    private fun confirmRestore(app: UpReInstApp, localFile: File?, isDriveId: String?) {
+        val options = arrayOf("Только база + настройки", "База + настройки + Lawndesk (root)")
+        AlertDialog.Builder(requireContext())
+            .setTitle("Что восстановить?")
+            .setItems(options) { _, which ->
+                val withLauncher = which == 1
+                runBusy("Восстановление…") {
+                    val bm = BackupManager(app, app.db, app.settings)
+                    val target = localFile ?: run {
+                        val tmp = File(requireContext().cacheDir, "drive_restore.zip")
+                        GoogleDriveClient(app.settings).downloadBackup(isDriveId!!, tmp).getOrThrow()
+                    }
+                    bm.restoreFromZip(target, restoreLawndesk = withLauncher)
+                        .getOrElse { "Ошибка: ${it.message}" }
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun showDriveGuideDialog() {
+        val guide = """
+            1. Открой console.cloud.google.com → создай бесплатный проект.
+            2. Включи API: Google Drive API.
+            3. OAuth consent screen → External → добавь свой Gmail в Test users.
+            4. Credentials → Create Credentials → OAuth Client ID → тип «Desktop app» (или Android с пакетом ru.evilraider.upreinst и SHA-1 ключа).
+            5. Скопируй Client ID сюда и нажми «Подключить Диск».
+            
+            Хранится только доступ к созданной папке UpReInst_Backups (scope: drive.file).
+        """.trimIndent()
+        AlertDialog.Builder(requireContext())
+            .setTitle("Настройка Google Диска")
+            .setMessage(guide)
+            .setPositiveButton("Понятно", null)
+            .show()
+    }
+
+    private fun runBusy(startMsg: String, block: suspend () -> String) {
+        toast(startMsg)
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { block() }.getOrElse { "Ошибка: ${it.message}" }
+            }
+            if (_binding != null) refreshSummary(requireActivity().application as UpReInstApp)
+            toast(result)
+        }
+    }
+
+    private fun toast(msg: String) {
+        if (isAdded) Toast.makeText(requireContext(), msg, Toast.LENGTH_LONG).show()
+    }
+
+    override fun onDestroyView() {
+        _binding = null
+        super.onDestroyView()
+    }
+}

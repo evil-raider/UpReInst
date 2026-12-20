@@ -1,0 +1,208 @@
+package ru.evilraider.upreinst.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+
+class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
+
+    private val _recordsFlow = MutableStateFlow<List<AppRecord>>(emptyList())
+    val recordsFlow: StateFlow<List<AppRecord>> = _recordsFlow.asStateFlow()
+
+    private val _queueFlow = MutableStateFlow(QueueState())
+    val queueFlow: StateFlow<QueueState> = _queueFlow.asStateFlow()
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE records (
+                id TEXT PRIMARY KEY,
+                payload TEXT NOT NULL,
+                pkg TEXT NOT NULL DEFAULT ''
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX idx_records_pkg ON records(pkg)")
+        db.execSQL(
+            """
+            CREATE TABLE kv_state (
+                k TEXT PRIMARY KEY,
+                v TEXT NOT NULL
+            )
+            """.trimIndent()
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // Schema uses JSON payload documents so future fields are backward-compatible.
+    }
+
+    @Synchronized
+    fun warmUp(settings: SettingsStore) {
+        if (!settings.seedInitialized && getAllRecordsInternal().isEmpty()) {
+            upsertAll(PresetSeedData.createInitialRecords())
+            settings.seedInitialized = true
+        }
+        reloadFlows()
+    }
+
+    @Synchronized
+    fun reloadFlows() {
+        _recordsFlow.value = getAllRecordsInternal()
+        _queueFlow.value = getQueueStateInternal()
+    }
+
+    @Synchronized
+    fun getAllRecords(): List<AppRecord> = getAllRecordsInternal()
+
+    private fun getAllRecordsInternal(): List<AppRecord> {
+        val list = mutableListOf<AppRecord>()
+        readableDatabase.rawQuery("SELECT payload FROM records", null).use { c ->
+            while (c.moveToNext()) {
+                runCatching {
+                    AppRecord.fromJson(JSONObject(c.getString(0)))
+                }.onSuccess { list.add(it) }
+            }
+        }
+        return list.sortedBy { it.displayName.lowercase() }
+    }
+
+    @Synchronized
+    fun getById(id: String): AppRecord? {
+        readableDatabase.rawQuery("SELECT payload FROM records WHERE id = ?", arrayOf(id)).use { c ->
+            if (c.moveToFirst()) {
+                return runCatching { AppRecord.fromJson(JSONObject(c.getString(0))) }.getOrNull()
+            }
+        }
+        return null
+    }
+
+    @Synchronized
+    fun getByPackageOrModuleId(pkg: String): AppRecord? {
+        if (pkg.isBlank()) return null
+        readableDatabase.rawQuery("SELECT payload FROM records WHERE pkg = ?", arrayOf(pkg)).use { c ->
+            if (c.moveToFirst()) {
+                return runCatching { AppRecord.fromJson(JSONObject(c.getString(0))) }.getOrNull()
+            }
+        }
+        return null
+    }
+
+    @Synchronized
+    fun upsert(record: AppRecord) {
+        val cv = ContentValues().apply {
+            put("id", record.id)
+            put("payload", record.toJson().toString())
+            put("pkg", record.packageOrModuleId)
+        }
+        writableDatabase.insertWithOnConflict("records", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        _recordsFlow.value = getAllRecordsInternal()
+    }
+
+    @Synchronized
+    fun upsertAll(records: List<AppRecord>) {
+        if (records.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (record in records) {
+                val cv = ContentValues().apply {
+                    put("id", record.id)
+                    put("payload", record.toJson().toString())
+                    put("pkg", record.packageOrModuleId)
+                }
+                db.insertWithOnConflict("records", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        _recordsFlow.value = getAllRecordsInternal()
+    }
+
+    @Synchronized
+    fun delete(id: String) {
+        writableDatabase.delete("records", "id = ?", arrayOf(id))
+        _recordsFlow.value = getAllRecordsInternal()
+    }
+
+    @Synchronized
+    fun replaceAllRecords(records: List<AppRecord>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("records", null, null)
+            for (record in records) {
+                val cv = ContentValues().apply {
+                    put("id", record.id)
+                    put("payload", record.toJson().toString())
+                    put("pkg", record.packageOrModuleId)
+                }
+                db.insertWithOnConflict("records", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        _recordsFlow.value = getAllRecordsInternal()
+    }
+
+    @Synchronized
+    fun saveQueueState(state: QueueState) {
+        val cv = ContentValues().apply {
+            put("k", KEY_QUEUE_STATE)
+            put("v", state.toJson().toString())
+        }
+        writableDatabase.insertWithOnConflict("kv_state", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        _queueFlow.value = state
+    }
+
+    @Synchronized
+    fun getQueueState(): QueueState = getQueueStateInternal()
+
+    private fun getQueueStateInternal(): QueueState {
+        readableDatabase.rawQuery(
+            "SELECT v FROM kv_state WHERE k = ?",
+            arrayOf(KEY_QUEUE_STATE)
+        ).use { c ->
+            if (c.moveToFirst()) {
+                return runCatching {
+                    QueueState.fromJson(JSONObject(c.getString(0)))
+                }.getOrDefault(QueueState())
+            }
+        }
+        return QueueState()
+    }
+
+    fun exportRecordsJson(): JSONArray {
+        val arr = JSONArray()
+        for (record in getAllRecords()) {
+            arr.put(record.toJson())
+        }
+        return arr
+    }
+
+    fun importRecordsJson(arr: JSONArray) {
+        val parsed = mutableListOf<AppRecord>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val rec = runCatching { AppRecord.fromJson(obj) }.getOrNull() ?: continue
+            if (rec.id.isNotBlank()) parsed.add(rec)
+        }
+        if (parsed.isNotEmpty()) {
+            replaceAllRecords(parsed)
+        }
+    }
+
+    companion object {
+        private const val DB_NAME = "upreinst.db"
+        private const val DB_VERSION = 1
+        private const val KEY_QUEUE_STATE = "queue_state"
+    }
+}
