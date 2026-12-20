@@ -59,7 +59,8 @@ object SourceClients {
         ownerRepo: String,
         entryType: EntryType,
         assetRegex: String,
-        githubToken: String = ""
+        githubToken: String = "",
+        preferredAbi: String = "auto"
     ): Result<ReleaseInfo> = runCatching {
         val latestUrl = "https://api.github.com/repos/$ownerRepo/releases/latest"
         val jsonText = executeGet(latestUrl, githubToken = githubToken).getOrElse {
@@ -80,7 +81,7 @@ object SourceClients {
         val name = releaseObj.optString("name").ifBlank { tag }
         val htmlUrl = releaseObj.optString("html_url")
         val assets = releaseObj.optJSONArray("assets") ?: JSONArray()
-        val picked = pickBestAsset(assets, entryType, assetRegex)
+        val picked = pickBestAsset(assets, entryType, assetRegex, preferredAbi)
         ReleaseInfo(
             tag = tag,
             name = name,
@@ -90,10 +91,17 @@ object SourceClients {
         )
     }
 
+    private val ARM64_REGEX = Regex("""(?i)(arm64[-_]?v8a|arm64|arm[-_]?v8a?|aarch64|v8a)""")
+    private val ARM32_REGEX = Regex("""(?i)(armeabi[-_]?v7a|armeabi|arm[-_]?v7a?|v7a|arm32)""")
+    private val X86_64_REGEX = Regex("""(?i)(x86[-_]?64|amd64|(?<![a-z0-9])x64(?![a-z0-9]))""")
+    private val X86_32_REGEX = Regex("""(?i)(x86(?![-_]?64)|i[36]86)""")
+    private val UNIVERSAL_REGEX = Regex("""(?i)(universal|noarch|fat|all[-_.]?abi|multi)""")
+
     fun pickBestAsset(
         assets: JSONArray,
         entryType: EntryType,
-        assetRegex: String
+        assetRegex: String,
+        preferredAbi: String = "auto"
     ): Pair<String, String>? {
         val items = mutableListOf<Pair<String, String>>()
         for (i in 0 until assets.length()) {
@@ -114,31 +122,63 @@ object SourceClients {
             if (regex != null) {
                 val regexMatched = extFiltered.filter { regex.containsMatchIn(it.second) }
                 if (regexMatched.isNotEmpty()) {
-                    return pickByAbiAndRelease(regexMatched)
+                    return pickByAbiAndRelease(regexMatched, preferredAbi)
                 }
             }
         }
 
-        return pickByAbiAndRelease(extFiltered)
+        return pickByAbiAndRelease(extFiltered, preferredAbi)
     }
 
-    private fun pickByAbiAndRelease(candidates: List<Pair<String, String>>): Pair<String, String> {
+    fun pickByAbiAndRelease(
+        candidates: List<Pair<String, String>>,
+        preferredAbi: String = "auto",
+        deviceAbis: List<String> = runCatching { Build.SUPPORTED_ABIS.toList() }.getOrDefault(listOf("arm64-v8a"))
+    ): Pair<String, String> {
         if (candidates.size == 1) return candidates.first()
         val nonDebug = candidates.filterNot { it.second.contains("debug", ignoreCase = true) }
             .ifEmpty { candidates }
         val nonUnsigned = nonDebug.filterNot { it.second.contains("unsigned", ignoreCase = true) }
             .ifEmpty { nonDebug }
 
-        val abis = runCatching { Build.SUPPORTED_ABIS.toList() }.getOrDefault(listOf("arm64-v8a"))
-        for (abi in abis) {
-            val abiHit = nonUnsigned.firstOrNull { it.second.contains(abi, ignoreCase = true) }
-            if (abiHit != null) return abiHit
+        val targetOrder: List<String> = when (preferredAbi.lowercase()) {
+            "arm64-v8a", "arm64", "armv8" -> listOf("arm64-v8a", "universal")
+            "armeabi-v7a", "armeabi", "armv7" -> listOf("armeabi-v7a", "universal")
+            "x86_64", "x64", "amd64" -> listOf("x86_64", "universal")
+            "x86" -> listOf("x86", "universal")
+            "universal" -> listOf("universal") + deviceAbis
+            else -> deviceAbis + listOf("universal")
         }
-        val universal = nonUnsigned.firstOrNull {
-            it.second.contains("universal", ignoreCase = true) ||
-                it.second.contains("release", ignoreCase = true)
+
+        fun matchesAbi(name: String, abi: String): Boolean = when (abi.lowercase()) {
+            "arm64-v8a", "arm64", "armv8" ->
+                ARM64_REGEX.containsMatchIn(name) && !X86_64_REGEX.containsMatchIn(name)
+            "armeabi-v7a", "armeabi", "armv7" -> ARM32_REGEX.containsMatchIn(name)
+            "x86_64", "x64", "amd64" -> X86_64_REGEX.containsMatchIn(name)
+            "x86" -> X86_32_REGEX.containsMatchIn(name)
+            "universal" -> UNIVERSAL_REGEX.containsMatchIn(name)
+            else -> name.contains(abi, ignoreCase = true)
         }
-        return universal ?: nonUnsigned.first()
+
+        fun hasAnyKnownAbi(name: String): Boolean =
+            ARM64_REGEX.containsMatchIn(name) ||
+                ARM32_REGEX.containsMatchIn(name) ||
+                X86_64_REGEX.containsMatchIn(name) ||
+                X86_32_REGEX.containsMatchIn(name)
+
+        // 1. Exact/alias match following priority order (e.g., arm64-v8a / armv8 / aarch64)
+        for (abi in targetOrder) {
+            val hit = nonUnsigned.firstOrNull { matchesAbi(it.second, abi) }
+            if (hit != null) return hit
+        }
+
+        // 2. Architecture-neutral file (no foreign ABI tag in name)
+        val neutral = nonUnsigned.firstOrNull { !hasAnyKnownAbi(it.second) }
+        if (neutral != null) return neutral
+
+        // 3. Last resort: prefer release-tagged or first non-debug
+        return nonUnsigned.firstOrNull { it.second.contains("release", ignoreCase = true) }
+            ?: nonUnsigned.first()
     }
 
     fun fetchRuStoreVersion(packageName: String): Result<String> = runCatching {
@@ -273,6 +313,52 @@ object SourceClients {
             normalizedDl?.substringAfterLast("/") ?: plain
         ) ?: VersionComparator.extractFirstVersion(plain)
         return ver to normalizedDl
+    }
+
+    fun checkTelegramChannel(record: AppRecord): TelegramCheckResult {
+        val channel = TelegramChannelParser.extractChannelHandle(record.sourceUrl)
+            ?: return TelegramCheckResult(null, "Укажи ссылку на канал t.me/<channel>")
+        val terms = TelegramChannelParser.buildQueryTerms(record)
+        if (terms.isEmpty()) {
+            return TelegramCheckResult(null, "Укажи название или ключевое слово для поиска в TG")
+        }
+
+        // First try Telegram's server-side search (?q=...) using top 2 terms, then fall back to recent feed
+        val candidateUrls = buildList {
+            terms.take(2).forEach { term ->
+                add(TelegramChannelParser.buildChannelSearchUrl(channel, term))
+            }
+            add(TelegramChannelParser.buildChannelSearchUrl(channel, null))
+        }.distinct()
+
+        var bestOverall: TelegramPostMatch? = null
+        var lastError: String? = null
+        for (url in candidateUrls) {
+            val htmlRes = executeGet(url)
+            if (htmlRes.isFailure) {
+                lastError = htmlRes.exceptionOrNull()?.message
+                continue
+            }
+            val match = TelegramChannelParser.findBestPost(htmlRes.getOrThrow(), channel, terms)
+            if (match != null) {
+                if (bestOverall == null) {
+                    bestOverall = match
+                } else if (match.version.isNotBlank() && bestOverall.version.isNotBlank()) {
+                    val vc = VersionComparator.compare(match.version, bestOverall.version)
+                    if (vc > 0 || (vc == 0 && match.postId > bestOverall.postId)) bestOverall = match
+                } else if (match.postId > bestOverall.postId) {
+                    bestOverall = match
+                }
+            }
+        }
+
+        if (bestOverall == null) {
+            val hint = lastError?.let { "TG недоступен: $it" } ?: "TG: пост по «${terms.first()}» не найден"
+            return TelegramCheckResult(null, hint)
+        }
+        val verText = bestOverall.version.ifBlank { "без версии" }
+        val msg = "TG: найдено $verText (пост #${bestOverall.postId})"
+        return TelegramCheckResult(bestOverall, msg)
     }
 
     fun downloadFile(

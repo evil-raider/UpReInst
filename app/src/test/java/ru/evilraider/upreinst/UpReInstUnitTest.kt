@@ -107,4 +107,72 @@ class UpReInstUnitTest {
         )
         assertEquals(q, QueueState.fromJson(q.toJson()))
     }
+
+    @Test
+    fun abiPickerHandlesArmv8AndDoesNotConfuseX86_64() {
+        val assets = listOf(
+            "u1" to "App-1.0-x86_64.apk",
+            "u2" to "App-1.0-armeabi-v7a.apk",
+            "u3" to "App-1.0-armv8.apk",
+            "u4" to "App-1.0-universal.apk"
+        )
+        val pickedArm64 = SourceClients.pickByAbiAndRelease(assets, preferredAbi = "auto", deviceAbis = listOf("arm64-v8a"))
+        assertEquals("App-1.0-armv8.apk", pickedArm64.second)
+
+        val pickedAarch64 = SourceClients.pickByAbiAndRelease(
+            listOf("u1" to "Tool-x64.apk", "u2" to "Tool-aarch64.apk"),
+            preferredAbi = "arm64-v8a",
+            deviceAbis = listOf("arm64-v8a")
+        )
+        assertEquals("Tool-aarch64.apk", pickedAarch64.second)
+
+        val pickedX64 = SourceClients.pickByAbiAndRelease(assets, preferredAbi = "x86_64", deviceAbis = listOf("arm64-v8a"))
+        assertEquals("App-1.0-x86_64.apk", pickedX64.second)
+
+        val pickedNeutral = SourceClients.pickByAbiAndRelease(
+            listOf("u1" to "App-x86_64.apk", "u2" to "App-release.apk"),
+            preferredAbi = "arm64-v8a",
+            deviceAbis = listOf("arm64-v8a")
+        )
+        assertEquals("App-release.apk", pickedNeutral.second)
+    }
+
+    @Test
+    fun telegramFuzzyParserFindsNewestMatchingPost() {
+        val html = """
+            <div class="tgme_widget_message_wrap" data-post="BlackViperMod/101">
+                <div class="tgme_widget_message_document_title">Озон_mod_18.10.0.apk</div>
+                <div class="tgme_widget_message_text">Обновление Озон 18.10.0</div>
+            </div>
+            <div class="tgme_widget_message_wrap" data-post="BlackViperMod/205">
+                <div class="tgme_widget_message_document_title">Ozon_18.24.2_arm64_mod.apk</div>
+                <div class="tgme_widget_message_text">Свежий мод без рекламы 18.24.2</div>
+            </div>
+            <div class="tgme_widget_message_wrap" data-post="BlackViperMod/210">
+                <div class="tgme_widget_message_document_title">Wildberries_6.5.0.apk</div>
+                <div class="tgme_widget_message_text">WB мод</div>
+            </div>
+        """.trimIndent()
+        val rec = AppRecord(
+            id = "seed:ozon_mod",
+            displayName = "Ozon (BlackViperMod)",
+            packageOrModuleId = "ru.ozon.app.android",
+            sourceType = SourceType.TELEGRAM,
+            sourceUrl = "https://t.me/BlackViperMod"
+        )
+        val channel = ru.evilraider.upreinst.net.TelegramChannelParser.extractChannelHandle(rec.sourceUrl)
+        assertEquals("BlackViperMod", channel)
+
+        val terms = ru.evilraider.upreinst.net.TelegramChannelParser.buildQueryTerms(rec)
+        val match = ru.evilraider.upreinst.net.TelegramChannelParser.findBestPost(html, channel!!, terms)
+        assertEquals(205L, match?.postId)
+        assertEquals("18.24.2", match?.version)
+        assertEquals("https://t.me/BlackViperMod/205", match?.postUrl)
+
+        // Russian display name matching English filename
+        val recRu = rec.copy(displayName = "Озон (мод)")
+        val termsRu = ru.evilraider.upreinst.net.TelegramChannelParser.buildQueryTerms(recRu)
+        val matchRu = ru.evilraider.upreinst.net.TelegramChannelParser.findBestPost(html, channel, termsRu)
+        assertEquals(205L, matchRu?.postId)
+    }
 }

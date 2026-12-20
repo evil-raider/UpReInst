@@ -73,6 +73,7 @@ data class AppRecord(
     val installedVersionCode: Long = 0L,
     val latestVersion: String = "",
     val latestAssetUrl: String = "",
+    val latestPostUrl: String = "",
     val latestForkVersion: String = "",
     val latestUpstreamVersion: String = "",
     val installState: InstallState = InstallState.UNKNOWN,
@@ -89,6 +90,7 @@ data class AppRecord(
     val lastHeadSignature: String = ""
 ) {
     fun effectiveOpenUrl(): String {
+        if (sourceType == SourceType.TELEGRAM && latestPostUrl.isNotBlank()) return latestPostUrl
         if (sourceUrl.isNotBlank()) return sourceUrl
         if (packageOrModuleId.isNotBlank()) {
             return when (sourceType) {
@@ -147,6 +149,7 @@ data class AppRecord(
         put("installedVersionCode", installedVersionCode)
         put("latestVersion", latestVersion)
         put("latestAssetUrl", latestAssetUrl)
+        put("latestPostUrl", latestPostUrl)
         put("latestForkVersion", latestForkVersion)
         put("latestUpstreamVersion", latestUpstreamVersion)
         put("installState", installState.name)
@@ -188,6 +191,7 @@ data class AppRecord(
             installedVersionCode = obj.optLong("installedVersionCode", 0L),
             latestVersion = obj.optString("latestVersion"),
             latestAssetUrl = obj.optString("latestAssetUrl"),
+            latestPostUrl = obj.optString("latestPostUrl"),
             latestForkVersion = obj.optString("latestForkVersion"),
             latestUpstreamVersion = obj.optString("latestUpstreamVersion"),
             installState = InstallState.fromName(obj.optString("installState")),

@@ -165,6 +165,21 @@ class SettingsFragment : Fragment() {
         b.switchIncludeLawndesk.isChecked = s.backupIncludeLawndesk
         b.editLauncherPkg.setText(s.launcherPackage)
         b.editReturnDelay.setText(s.autoReturnDelayMs.toString())
+        val abiOptions = listOf(
+            "auto" to "Авто (по процессору телефона)",
+            "arm64-v8a" to "arm64-v8a / ARMv8 (64-bit)",
+            "armeabi-v7a" to "armeabi-v7a / ARMv7 (32-bit)",
+            "x86_64" to "x86_64 / x64",
+            "x86" to "x86 (32-bit)",
+            "universal" to "Universal (универсальный)"
+        )
+        b.spinnerAbi.adapter = android.widget.ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_dropdown_item,
+            abiOptions.map { it.second }
+        )
+        val curAbiIdx = abiOptions.indexOfFirst { it.first == s.preferredAbi }.coerceAtLeast(0)
+        b.spinnerAbi.setSelection(curAbiIdx)
         b.editDriveClientId.setText(s.driveClientId)
         b.editGithubToken.setText(s.githubToken)
         b.versionFooter.text = "UpReInst v${BuildConfig.VERSION_NAME} (Root-only)"
@@ -178,7 +193,7 @@ class SettingsFragment : Fragment() {
         b.statusSummary.text =
             "Автообн.: ${fmt(s.lastAutoUpdateEpochMs)} • Ручн.: ${fmt(s.lastManualNotifyEpochMs)}\n" +
             "Бэкап: ${fmt(s.lastBackupEpochMs)} (лок. $localCount/${s.backupKeepCount}) • Drive: ${fmt(s.lastDriveBackupEpochMs)}\n" +
-            "4PDA куки: ${if (s.fourPdaCookie.isNotBlank()) "сохранены" else "нет"} • Overlay: ${if (app.queueManager.canDrawOverlays()) "OK" else "нет права"}"
+            "4PDA куки: ${if (s.fourPdaCookie.isNotBlank()) "сохранены" else "нет"} • ABI: ${s.preferredAbi} • Overlay: ${if (app.queueManager.canDrawOverlays()) "OK" else "нет права"}"
         b.driveStatusText.text = if (s.isDriveConnected()) {
             "Подключён: ${s.driveConnectedEmail.ifBlank { "OAuth OK" }}"
         } else {
@@ -189,6 +204,7 @@ class SettingsFragment : Fragment() {
 
     private fun saveSettings(app: UpReInstApp, silent: Boolean) {
         val s = app.settings
+        val abiKeys = listOf("auto", "arm64-v8a", "armeabi-v7a", "x86_64", "x86", "universal")
         s.autoUpdateEnabled = b.switchAutoUpdate.isChecked
         s.wifiOnlyAutoUpdate = b.switchWifiOnly.isChecked
         s.manualReviewNotifyEnabled = b.switchManualNotify.isChecked
@@ -200,6 +216,7 @@ class SettingsFragment : Fragment() {
         s.backupIncludeLawndesk = b.switchIncludeLawndesk.isChecked
         s.launcherPackage = b.editLauncherPkg.text?.toString().orEmpty()
         s.autoReturnDelayMs = b.editReturnDelay.text?.toString()?.toLongOrNull() ?: 1500L
+        s.preferredAbi = abiKeys.getOrElse(b.spinnerAbi.selectedItemPosition) { "auto" }
         s.driveClientId = b.editDriveClientId.text?.toString().orEmpty()
         s.githubToken = b.editGithubToken.text?.toString().orEmpty()
         WorkScheduler.scheduleAll(app, s)

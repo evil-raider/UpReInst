@@ -241,7 +241,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:hint="Ключ 4PDA (котфуций)">
+                android:hint="Ключ поиска (4PDA / TG)">
 
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/editFourPdaKeyword"

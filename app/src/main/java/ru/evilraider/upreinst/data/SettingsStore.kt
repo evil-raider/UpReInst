@@ -59,6 +59,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(K_GITHUB_TOKEN, "").orEmpty()
         set(value) = prefs.edit().putString(K_GITHUB_TOKEN, value.trim()).apply()
 
+    /** "auto", "arm64-v8a", "armeabi-v7a", "x86_64", "x86", "universal" */
+    var preferredAbi: String
+        get() = prefs.getString(K_PREFERRED_ABI, "auto").orEmpty().ifBlank { "auto" }
+        set(value) = prefs.edit().putString(K_PREFERRED_ABI, value.trim().ifBlank { "auto" }).apply()
+
     // Timestamps
     var lastAutoUpdateEpochMs: Long
         get() = prefs.getLong(K_LAST_AUTO_UPDATE, 0L)
@@ -136,6 +141,7 @@ class SettingsStore(context: Context) {
         put("backupIncludeLawndesk", backupIncludeLawndesk)
         put("launcherPackage", launcherPackage)
         put("autoReturnDelayMs", autoReturnDelayMs)
+        put("preferredAbi", preferredAbi)
         put("driveClientId", driveClientId)
         put("driveFolderId", driveFolderId)
     }
@@ -152,6 +158,7 @@ class SettingsStore(context: Context) {
         if (obj.has("backupIncludeLawndesk")) backupIncludeLawndesk = obj.optBoolean("backupIncludeLawndesk", true)
         if (obj.has("launcherPackage")) launcherPackage = obj.optString("launcherPackage", "net.ohrz.lawndesk")
         if (obj.has("autoReturnDelayMs")) autoReturnDelayMs = obj.optLong("autoReturnDelayMs", 1500L)
+        if (obj.has("preferredAbi")) preferredAbi = obj.optString("preferredAbi", "auto")
         if (obj.has("driveClientId") && driveClientId.isBlank()) {
             driveClientId = obj.optString("driveClientId")
         }
@@ -175,6 +182,7 @@ class SettingsStore(context: Context) {
         private const val K_AUTO_RETURN_DELAY_MS = "auto_return_delay_ms"
         private const val K_FOUR_PDA_COOKIE = "four_pda_cookie"
         private const val K_GITHUB_TOKEN = "github_token"
+        private const val K_PREFERRED_ABI = "preferred_abi"
         private const val K_LAST_AUTO_UPDATE = "last_auto_update"
         private const val K_LAST_MANUAL_NOTIFY = "last_manual_notify"
         private const val K_LAST_BACKUP = "last_backup"

@@ -26,8 +26,15 @@ object LinkLauncher {
                 if (pkg.isNotBlank()) "rustore://apps.rustore.ru/app/$pkg" else null
             }
             SourceType.TELEGRAM -> {
-                val handle = url.substringAfter("t.me/").trimStart('@').substringBefore("?")
-                if (handle.isNotBlank() && !handle.contains('/')) "tg://resolve?domain=$handle" else null
+                val tail = url.substringAfter("t.me/", "").trimStart('@').substringBefore("?")
+                    .removePrefix("s/")
+                val parts = tail.split('/').filter { it.isNotBlank() }
+                when {
+                    parts.size >= 2 && parts[1].all { it.isDigit() } ->
+                        "tg://resolve?domain=${parts[0]}&post=${parts[1]}"
+                    parts.isNotEmpty() -> "tg://resolve?domain=${parts[0]}"
+                    else -> null
+                }
             }
             else -> null
         }

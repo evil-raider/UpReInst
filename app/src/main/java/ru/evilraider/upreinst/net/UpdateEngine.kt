@@ -46,7 +46,8 @@ class UpdateEngine(
                         ownerRepo = repo,
                         entryType = record.entryType,
                         assetRegex = record.assetRegex,
-                        githubToken = settings.githubToken
+                        githubToken = settings.githubToken,
+                        preferredAbi = settings.preferredAbi
                     )
                     relRes.onSuccess { rel ->
                         val isNewer = record.installState != InstallState.INSTALLED ||
@@ -83,7 +84,8 @@ class UpdateEngine(
                         ownerRepo = gh,
                         entryType = EntryType.KERNELSU_MODULE,
                         assetRegex = record.assetRegex.ifBlank { "\\.zip$" },
-                        githubToken = settings.githubToken
+                        githubToken = settings.githubToken,
+                        preferredAbi = settings.preferredAbi
                     )
                     relRes.onSuccess { rel ->
                         val isNewer = record.installedVersion.isBlank() ||
@@ -150,7 +152,28 @@ class UpdateEngine(
                 }
             }
 
-            SourceType.TELEGRAM, SourceType.CUSTOM_URL, SourceType.GOOGLE_PLAY, SourceType.UNKNOWN -> {
+            SourceType.TELEGRAM -> {
+                val tgRes = SourceClients.checkTelegramChannel(record)
+                val match = tgRes.bestMatch
+                if (match != null) {
+                    val isNewer = match.version.isBlank() ||
+                        record.installedVersion.isBlank() ||
+                        VersionComparator.isNewer(match.version, record.installedVersion)
+                    updated = updated.copy(
+                        latestVersion = match.version.ifBlank { updated.latestVersion },
+                        latestPostUrl = match.postUrl,
+                        needsManualReview = isNewer,
+                        manualReason = if (isNewer) tgRes.message else ""
+                    )
+                } else {
+                    updated = updated.copy(
+                        needsManualReview = true,
+                        manualReason = tgRes.message
+                    )
+                }
+            }
+
+            SourceType.CUSTOM_URL, SourceType.GOOGLE_PLAY, SourceType.UNKNOWN -> {
                 if (record.sourceType == SourceType.UNKNOWN) {
                     updated = updated.copy(
                         needsManualReview = true,
