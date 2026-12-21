@@ -1,12 +1,15 @@
 package ru.evilraider.upreinst.ui
 
 import android.annotation.SuppressLint
+import android.content.res.Configuration
 import android.os.Bundle
 import android.webkit.CookieManager
-import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import ru.evilraider.upreinst.UpReInstApp
 import ru.evilraider.upreinst.databinding.ActivityFourpdaLoginBinding
 
@@ -19,6 +22,20 @@ class FourPdaLoginActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         b = ActivityFourpdaLoginBinding.inflate(layoutInflater)
         setContentView(b.root)
+
+        val isNight = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !isNight
+            isAppearanceLightNavigationBars = !isNight
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(b.fourPdaRoot) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
 
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
