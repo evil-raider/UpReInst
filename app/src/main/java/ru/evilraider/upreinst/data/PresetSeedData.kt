@@ -42,7 +42,7 @@ object PresetSeedData {
             AppRecord(
                 id = "seed:nostoragerestrict",
                 displayName = "NoStorageRestrict",
-                packageOrModuleId = "com.github.dan.nostoragerestrict",
+                packageOrModuleId = "com.github.dan.NoStorageRestrict",
                 entryType = EntryType.APP,
                 sourceType = SourceType.GITHUB,
                 sourceUrl = "https://github.com/Xposed-Modules-Repo/com.github.dan.nostoragerestrict",
@@ -63,7 +63,7 @@ object PresetSeedData {
             AppRecord(
                 id = "seed:corepatch",
                 displayName = "CorePatch",
-                packageOrModuleId = "com.coderstory.toolkit",
+                packageOrModuleId = "org.lsposed.corepatch",
                 entryType = EntryType.APP,
                 sourceType = SourceType.GITHUB,
                 sourceUrl = "https://github.com/LSPosed/CorePatch",
@@ -75,7 +75,7 @@ object PresetSeedData {
             AppRecord(
                 id = "seed:vector_lsposed",
                 displayName = "Vector (LSPosed)",
-                packageOrModuleId = "zygisk_lsposed",
+                packageOrModuleId = "zygisk_vector",
                 entryType = EntryType.KERNELSU_MODULE,
                 sourceType = SourceType.GITHUB,
                 sourceUrl = "https://github.com/JingMatrix/LSPosed",
@@ -105,42 +105,32 @@ object PresetSeedData {
                 updatePolicy = UpdatePolicy.AUTO,
                 addedAtEpochMs = now
             ),
-            AppRecord(
-                id = "seed:ksu_modules_repo",
-                displayName = "KernelSU Modules (каталог)",
-                packageOrModuleId = "modules.kernelsu.org",
-                entryType = EntryType.NOTE,
-                sourceType = SourceType.KERNELSU_REPO,
-                sourceUrl = "https://modules.kernelsu.org",
-                updatePolicy = UpdatePolicy.MANUAL,
-                note = "Каталог дополнительных модулей KernelSU",
-                addedAtEpochMs = now
-            ),
 
             // --- 4PDA Mods ---
             AppRecord(
                 id = "seed:opera_mod",
-                displayName = "Opera (мод котфуций)",
+                displayName = "Opera",
                 packageOrModuleId = "com.opera.browser",
                 entryType = EntryType.APP,
                 sourceType = SourceType.FOUR_PDA,
                 sourceUrl = "",
                 fourPdaKeyword = "котфуций",
                 updatePolicy = UpdatePolicy.AUTO,
-                note = "Укажи ссылку на тему Opera на 4PDA; сверять версию мода с официальной",
+                note = "Мод котфуций; укажи ссылку на тему 4PDA",
                 needsManualReview = true,
                 manualReason = "Укажи ссылку на тему 4PDA",
                 addedAtEpochMs = now
             ),
             AppRecord(
                 id = "seed:touchpal_mod",
-                displayName = "TouchPal Android 15 mod",
+                displayName = "TouchPal",
                 packageOrModuleId = "com.cootek.smartinputv5",
                 entryType = EntryType.APP,
                 sourceType = SourceType.FOUR_PDA,
                 sourceUrl = "https://4pda.to/forum/index.php?showtopic=256287&st=23760#entry139436147",
                 fourPdaKeyword = "Touchpal_Android15_mod",
                 updatePolicy = UpdatePolicy.MANUAL,
+                note = "Touchpal_Android15_mod_15",
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -157,31 +147,33 @@ object PresetSeedData {
             // --- Telegram Mods ---
             AppRecord(
                 id = "seed:ozon_mod",
-                displayName = "Ozon (BlackViperMod)",
+                displayName = "Ozon",
                 packageOrModuleId = "ru.ozon.app.android",
                 entryType = EntryType.APP,
                 sourceType = SourceType.TELEGRAM,
                 sourceUrl = "https://t.me/BlackViperMod",
                 updatePolicy = UpdatePolicy.MANUAL,
+                note = "BlackViperMod",
                 addedAtEpochMs = now
             ),
             AppRecord(
                 id = "seed:tasker_mod",
-                displayName = "Tasker (mods)",
+                displayName = "Tasker",
                 packageOrModuleId = "net.dinglisch.android.taskerm",
                 entryType = EntryType.APP,
                 sourceType = SourceType.TELEGRAM,
                 sourceUrl = "https://t.me/youarefinished_mods",
                 updatePolicy = UpdatePolicy.MANUAL,
+                note = "youarefinished_mods (канал стал приватным)",
                 addedAtEpochMs = now
             ),
 
-            // --- Personal LLM Forks (with verified GitHub upstream repos) ---
+            // --- Personal LLM Forks (original names + EntryType.LLM_FORK) ---
             AppRecord(
                 id = "seed:nothingtweaks",
-                displayName = "NothingTweaks (LLM)",
-                packageOrModuleId = "com.rse.nothingtweaks",
-                entryType = EntryType.APP,
+                displayName = "NothingTweaks",
+                packageOrModuleId = "com.souleven.nothingos",
+                entryType = EntryType.LLM_FORK,
                 sourceType = SourceType.GITHUB,
                 sourceUrl = "https://github.com/evil-raider/NothingTweaks",
                 isLlmFork = true,
@@ -192,9 +184,9 @@ object PresetSeedData {
             ),
             AppRecord(
                 id = "seed:fossify_gallery",
-                displayName = "Gallery (LLM)",
+                displayName = "Gallery",
                 packageOrModuleId = "org.fossify.gallery",
-                entryType = EntryType.APP,
+                entryType = EntryType.LLM_FORK,
                 sourceType = SourceType.GITHUB,
                 sourceUrl = "https://github.com/evil-raider/Gallery",
                 isLlmFork = true,
@@ -206,9 +198,9 @@ object PresetSeedData {
             ),
             AppRecord(
                 id = "seed:fenrir",
-                displayName = "Fenrir for VK (LLM)",
+                displayName = "Fenrir for VK",
                 packageOrModuleId = "dev.ragnarok.fenrir",
-                entryType = EntryType.APP,
+                entryType = EntryType.LLM_FORK,
                 sourceType = SourceType.GITHUB,
                 sourceUrl = "https://github.com/evil-raider/Fenrir-for-VK",
                 isLlmFork = true,
@@ -220,9 +212,9 @@ object PresetSeedData {
             ),
             AppRecord(
                 id = "seed:iconify",
-                displayName = "Iconify (LLM)",
-                packageOrModuleId = "com.drdisagree.iconify",
-                entryType = EntryType.APP,
+                displayName = "Iconify",
+                packageOrModuleId = "com.drdisagree.iconify.foss",
+                entryType = EntryType.LLM_FORK,
                 sourceType = SourceType.GITHUB,
                 sourceUrl = "https://github.com/evil-raider/Iconify",
                 isLlmFork = true,
@@ -235,9 +227,9 @@ object PresetSeedData {
             ),
             AppRecord(
                 id = "seed:solid_picker",
-                displayName = "Solid Picker Xposed (LLM)",
-                packageOrModuleId = "ru.evilraider.solidpicker",
-                entryType = EntryType.APP,
+                displayName = "Solid Picker Xposed",
+                packageOrModuleId = "dev.solidpicker.xposed",
+                entryType = EntryType.LLM_FORK,
                 sourceType = SourceType.GITHUB,
                 sourceUrl = "https://github.com/evil-raider/solid-picker-xposed",
                 isLlmFork = true,
@@ -247,23 +239,23 @@ object PresetSeedData {
             ),
             AppRecord(
                 id = "seed:lawndesk",
-                displayName = "Lawndesk (LLM)",
+                displayName = "Lawndesk",
                 packageOrModuleId = "net.ohrz.lawndesk",
-                entryType = EntryType.APP,
+                entryType = EntryType.LLM_FORK,
                 sourceType = SourceType.GITHUB,
                 sourceUrl = "https://github.com/evil-raider/Lawndesk",
                 isLlmFork = true,
                 forkRepo = "evil-raider/Lawndesk",
                 upstreamRepo = "j67678/Lawndesk",
                 updatePolicy = UpdatePolicy.MANUAL,
-                note = "Лаунчер; иконки и настройки бэкапятся в общий ZIP через root",
+                note = "Лаунчер; иконки и настройки бэкапятся в ZIP через root",
                 addedAtEpochMs = now
             ),
             AppRecord(
                 id = "seed:ticktick_mod",
-                displayName = "TickTick (LLM, smali)",
+                displayName = "TickTick",
                 packageOrModuleId = "com.ticktick.task",
-                entryType = EntryType.APP,
+                entryType = EntryType.LLM_FORK,
                 sourceType = SourceType.CUSTOM_URL,
                 isLlmFork = true,
                 updatePolicy = UpdatePolicy.MANUAL,
@@ -271,7 +263,7 @@ object PresetSeedData {
                 addedAtEpochMs = now
             ),
 
-            // --- Store / Manual Check Notes ---
+            // --- Store / 4PDA apps ---
             AppRecord(
                 id = "seed:mirpay",
                 displayName = "MirPay",
@@ -280,20 +272,7 @@ object PresetSeedData {
                 sourceType = SourceType.RUSTORE,
                 sourceUrl = "https://www.rustore.ru/catalog/app/ru.nspk.mirpay",
                 updatePolicy = UpdatePolicy.MANUAL,
-                note = "1.63 не работала из-за рута; 1.61.1.350 ок; 1.65 пашет — обновлять осторожно",
-                addedAtEpochMs = now
-            ),
-            AppRecord(
-                id = "seed:stores_check",
-                displayName = "Проверить RuStore + Google Play",
-                packageOrModuleId = "stores.manual.check",
-                entryType = EntryType.NOTE,
-                sourceType = SourceType.GOOGLE_PLAY,
-                sourceUrl = "https://play.google.com/store/apps",
-                backupSourceType = SourceType.RUSTORE,
-                backupSourceUrl = "https://www.rustore.ru/catalog",
-                updatePolicy = UpdatePolicy.MANUAL,
-                note = "Проверить, всё ли обновилось автоматически",
+                note = "1.63 не работала из-за рута; 1.61.1.350 ок; 1.65 пашет",
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -303,6 +282,8 @@ object PresetSeedData {
                 entryType = EntryType.APP,
                 sourceType = SourceType.RUSTORE,
                 sourceUrl = "https://www.rustore.ru/catalog/app/com.avito.android",
+                backupSourceType = SourceType.TELEGRAM,
+                backupSourceUrl = "https://t.me/BlackViperMod",
                 updatePolicy = UpdatePolicy.MANUAL,
                 addedAtEpochMs = now
             ),
@@ -331,7 +312,7 @@ object PresetSeedData {
                 entryType = EntryType.APP,
                 sourceType = SourceType.UNKNOWN,
                 updatePolicy = UpdatePolicy.MANUAL,
-                note = "Проверить источник (магазин или мод)",
+                note = "Указать источник (4PDA / магазин)",
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -388,19 +369,21 @@ object PresetSeedData {
                 entryType = EntryType.APP,
                 sourceType = SourceType.UNKNOWN,
                 updatePolicy = UpdatePolicy.MANUAL,
-                note = "Проверить, обновился ли сам / источник",
-                addedAtEpochMs = now
-            ),
-            AppRecord(
-                id = "seed:spare",
-                displayName = "<Запасной пункт>",
-                packageOrModuleId = "spare.placeholder",
-                entryType = EntryType.NOTE,
-                sourceType = SourceType.CUSTOM_URL,
-                updatePolicy = UpdatePolicy.FREEZE,
-                note = "Запасной слот под будущий софт",
+                note = "Проверить источник",
                 addedAtEpochMs = now
             )
         )
     }
+
+    /** Exact package corrections from earlier v1.0.0 seed guesses. */
+    val LEGACY_SEED_PACKAGE_FIXES = mapOf(
+        "seed:nothingtweaks" to "com.souleven.nothingos",
+        "seed:solid_picker" to "dev.solidpicker.xposed",
+        "seed:corepatch" to "org.lsposed.corepatch",
+        "seed:nostoragerestrict" to "com.github.dan.NoStorageRestrict",
+        "seed:vector_lsposed" to "zygisk_vector"
+    )
+
+    /** Old NOTE entries to remove during DB migration. */
+    val REMOVED_NOTE_IDS = setOf("seed:stores_check", "seed:ksu_modules_repo", "seed:spare")
 }

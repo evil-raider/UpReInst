@@ -115,12 +115,16 @@ object RootShell {
             cp $src $dst && chmod 644 $dst || exit 1
             if [ -x /data/adb/ksud ]; then
               /data/adb/ksud module install $dst
+            elif [ -x /data/adb/ksu/bin/ksud ]; then
+              /data/adb/ksu/bin/ksud module install $dst
             elif command -v ksud >/dev/null 2>&1; then
               ksud module install $dst
+            elif [ -x /data/adb/apd ]; then
+              /data/adb/apd module install $dst
             elif command -v magisk >/dev/null 2>&1; then
               magisk --install-module $dst
             else
-              echo "Не найден ksud или magisk" >&2
+              echo "Не найден ksud, apd или magisk" >&2
               rm -f $dst
               exit 127
             fi

@@ -1,142 +1,195 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:paddingHorizontal="16dp"
-    android:paddingTop="12dp"
-    android:paddingBottom="24dp">
+    android:paddingHorizontal="12dp"
+    android:paddingTop="10dp"
+    android:paddingBottom="20dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical">
 
+        <!-- App name itself acts as compact bordered button to open its link -->
         <TextView
-            android:id="@+id/sheetTitle"
+            android:id="@+id/btnSheetTitleOpen"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textSize="17sp"
+            android:background="@drawable/bg_title_button"
+            android:clickable="true"
+            android:ellipsize="end"
+            android:focusable="true"
+            android:foreground="?attr/selectableItemBackground"
+            android:maxLines="1"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="7dp"
+            android:textSize="15.5sp"
             android:textStyle="bold" />
+
+        <!-- Read-only package/module ID -->
+        <TextView
+            android:id="@+id/sheetPackageReadonly"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:alpha="0.65"
+            android:textSize="11.5sp" />
 
         <TextView
             android:id="@+id/sheetStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:alpha="0.78"
-            android:textSize="12sp" />
+            android:alpha="0.82"
+            android:textSize="11.5sp" />
 
-        <!-- Quick action buttons row -->
+        <!-- Quick action buttons row (square-ish, tight padding) -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="8dp"
             android:orientation="horizontal">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnSheetOpen"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="Открыть"
-                android:textSize="12sp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnSheetCheck"
                 style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_marginStart="6dp"
+                android:layout_height="34dp"
                 android:layout_weight="1"
+                android:insetLeft="0dp"
                 android:insetTop="0dp"
+                android:insetRight="0dp"
                 android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="6dp"
+                android:paddingVertical="0dp"
                 android:text="Проверить"
-                android:textSize="12sp" />
+                android:textSize="11.5sp"
+                app:cornerRadius="4dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnSheetInstall"
                 android:layout_width="0dp"
-                android:layout_height="38dp"
+                android:layout_height="34dp"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
+                android:insetLeft="0dp"
                 android:insetTop="0dp"
+                android:insetRight="0dp"
                 android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="6dp"
+                android:paddingVertical="0dp"
                 android:text="Уст. Root"
-                android:textSize="12sp" />
+                android:textSize="11.5sp"
+                app:cornerRadius="4dp" />
         </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="5dp"
             android:orientation="horizontal">
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnSheetUpstream"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="32dp"
+                android:layout_marginEnd="5dp"
                 android:layout_weight="1"
+                android:insetLeft="0dp"
                 android:insetTop="0dp"
+                android:insetRight="0dp"
                 android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="6dp"
+                android:paddingVertical="0dp"
                 android:text="Апстрим"
-                android:textSize="11.5sp"
-                android:visibility="gone" />
+                android:textSize="11sp"
+                android:visibility="gone"
+                app:cornerRadius="4dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnSheetDefer"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="0dp"
-                android:layout_height="34dp"
-                android:layout_marginStart="6dp"
+                android:layout_height="32dp"
                 android:layout_weight="1"
+                android:insetLeft="0dp"
                 android:insetTop="0dp"
+                android:insetRight="0dp"
                 android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="6dp"
+                android:paddingVertical="0dp"
                 android:text="Отложить"
-                android:textSize="11.5sp" />
+                android:textSize="11sp"
+                app:cornerRadius="4dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnSheetDelete"
-                style="@style/Widget.Material3.Button.TextButton"
+                style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:layout_marginStart="4dp"
+                android:layout_height="32dp"
+                android:layout_marginStart="5dp"
+                android:insetLeft="0dp"
                 android:insetTop="0dp"
+                android:insetRight="0dp"
                 android:insetBottom="0dp"
-                android:text="Удалить"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="0dp"
+                android:text="Удалить запись"
                 android:textColor="@color/status_err_text"
-                android:textSize="11.5sp" />
+                android:textSize="11sp"
+                app:cornerRadius="4dp" />
         </LinearLayout>
 
         <com.google.android.material.textfield.TextInputLayout
             style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:hint="Название">
+            android:layout_marginTop="10dp"
+            android:hint="Название"
+            app:boxCornerRadiusBottomEnd="4dp"
+            app:boxCornerRadiusBottomStart="4dp"
+            app:boxCornerRadiusTopEnd="4dp"
+            app:boxCornerRadiusTopStart="4dp">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/editName"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textSize="13.5sp" />
+                android:textSize="13sp" />
         </com.google.android.material.textfield.TextInputLayout>
 
+        <!-- Only shown when creating a brand new record manually -->
         <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/layoutNewPackage"
             style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:hint="Пакет или ID модуля KernelSU">
+            android:hint="Пакет или ID модуля KernelSU"
+            android:visibility="gone"
+            app:boxCornerRadiusBottomEnd="4dp"
+            app:boxCornerRadiusBottomStart="4dp"
+            app:boxCornerRadiusTopEnd="4dp"
+            app:boxCornerRadiusTopStart="4dp">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/editPackage"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textSize="13.5sp" />
+                android:textSize="13sp" />
         </com.google.android.material.textfield.TextInputLayout>
 
         <TextView
@@ -156,34 +209,38 @@
             <Spinner
                 android:id="@+id/spinnerEntryType"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="38dp"
                 android:layout_weight="1" />
 
             <Spinner
                 android:id="@+id/spinnerSourceType"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="38dp"
                 android:layout_weight="1" />
         </LinearLayout>
 
         <Spinner
             android:id="@+id/spinnerPolicy"
             android:layout_width="match_parent"
-            android:layout_height="40dp" />
+            android:layout_height="38dp" />
 
         <com.google.android.material.textfield.TextInputLayout
             style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:hint="Основная ссылка (Play / RuStore / GitHub / 4PDA / TG)">
+            android:hint="Основная ссылка (Play / RuStore / GitHub / 4PDA / TG)"
+            app:boxCornerRadiusBottomEnd="4dp"
+            app:boxCornerRadiusBottomStart="4dp"
+            app:boxCornerRadiusTopEnd="4dp"
+            app:boxCornerRadiusTopStart="4dp">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/editSourceUrl"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:inputType="textUri"
-                android:textSize="13sp" />
+                android:textSize="12.5sp" />
         </com.google.android.material.textfield.TextInputLayout>
 
         <com.google.android.material.textfield.TextInputLayout
@@ -191,14 +248,18 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:hint="Запасная ссылка (если файл переехал)">
+            android:hint="Запасная ссылка (резерв при 404 / переезде)"
+            app:boxCornerRadiusBottomEnd="4dp"
+            app:boxCornerRadiusBottomStart="4dp"
+            app:boxCornerRadiusTopEnd="4dp"
+            app:boxCornerRadiusTopStart="4dp">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/editBackupUrl"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:inputType="textUri"
-                android:textSize="13sp" />
+                android:textSize="12.5sp" />
         </com.google.android.material.textfield.TextInputLayout>
 
         <com.google.android.material.textfield.TextInputLayout
@@ -206,72 +267,86 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:hint="Апстрим GitHub (для LLM-форка, owner/repo)">
+            android:hint="Апстрим GitHub (для форка, owner/repo)"
+            app:boxCornerRadiusBottomEnd="4dp"
+            app:boxCornerRadiusBottomStart="4dp"
+            app:boxCornerRadiusTopEnd="4dp"
+            app:boxCornerRadiusTopStart="4dp">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/editUpstreamRepo"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textSize="13sp" />
+                android:textSize="12.5sp" />
         </com.google.android.material.textfield.TextInputLayout>
 
-        <LinearLayout
+        <!-- Full-width Regex & Keyword fields -->
+        <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:orientation="horizontal">
+            android:hint="Regex файла (напр. foss или Release.zip)"
+            app:boxCornerRadiusBottomEnd="4dp"
+            app:boxCornerRadiusBottomStart="4dp"
+            app:boxCornerRadiusTopEnd="4dp"
+            app:boxCornerRadiusTopStart="4dp">
 
-            <com.google.android.material.textfield.TextInputLayout
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
-                android:layout_width="0dp"
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/editAssetRegex"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:hint="Regex файла (foss / Release.zip)">
-
-                <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/editAssetRegex"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:textSize="12.5sp" />
-            </com.google.android.material.textfield.TextInputLayout>
-
-            <com.google.android.material.textfield.TextInputLayout
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:hint="Ключ поиска (4PDA / TG)">
-
-                <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/editFourPdaKeyword"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:textSize="12.5sp" />
-            </com.google.android.material.textfield.TextInputLayout>
-        </LinearLayout>
+                android:textSize="12.5sp" />
+        </com.google.android.material.textfield.TextInputLayout>
 
         <com.google.android.material.textfield.TextInputLayout
             style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:hint="Заметка (напр., совместимость с рутом)">
+            android:hint="Ключ поиска (4PDA / TG, напр. котфуций)"
+            app:boxCornerRadiusBottomEnd="4dp"
+            app:boxCornerRadiusBottomStart="4dp"
+            app:boxCornerRadiusTopEnd="4dp"
+            app:boxCornerRadiusTopStart="4dp">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/editFourPdaKeyword"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="12.5sp" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:hint="Заметка (выводится третьей строкой в списке)"
+            app:boxCornerRadiusBottomEnd="4dp"
+            app:boxCornerRadiusBottomStart="4dp"
+            app:boxCornerRadiusTopEnd="4dp"
+            app:boxCornerRadiusTopStart="4dp">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/editNote"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:minLines="2"
-                android:textSize="13sp" />
+                android:textSize="12.5sp" />
         </com.google.android.material.textfield.TextInputLayout>
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnSheetSave"
             android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginTop="12dp"
-            android:text="Сохранить" />
+            android:layout_height="38dp"
+            android:layout_marginTop="10dp"
+            android:insetLeft="0dp"
+            android:insetTop="0dp"
+            android:insetRight="0dp"
+            android:insetBottom="0dp"
+            android:text="Сохранить"
+            app:cornerRadius="4dp" />
 
     </LinearLayout>
 </androidx.core.widget.NestedScrollView>

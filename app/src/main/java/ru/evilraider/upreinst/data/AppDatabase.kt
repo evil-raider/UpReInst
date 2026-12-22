@@ -49,7 +49,79 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
             upsertAll(PresetSeedData.createInitialRecords())
             settings.seedInitialized = true
         }
+        runMigrations()
         reloadFlows()
+    }
+
+    private fun runMigrations() {
+        val current = getAllRecordsInternal()
+        var changed = false
+        val toDelete = mutableListOf<String>()
+        val toUpsert = mutableListOf<AppRecord>()
+
+        for (rec in current) {
+            if (rec.id in PresetSeedData.REMOVED_NOTE_IDS) {
+                toDelete.add(rec.id)
+                changed = true
+                continue
+            }
+            var updated = rec
+            val fixedPkg = PresetSeedData.LEGACY_SEED_PACKAGE_FIXES[rec.id]
+            if (fixedPkg != null && rec.packageOrModuleId != fixedPkg) {
+                updated = updated.copy(packageOrModuleId = fixedPkg)
+            }
+            val cleanedName = updated.displayName
+                .replace(Regex("""\s*\(LLM(?:,\s*smali)?\)""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""\s*\(мод\s+котфуций\)""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""\s*\(BlackViperMod\)""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""\s*\(mods\)""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""\s+Android\s+15\s+mod$""", RegexOption.IGNORE_CASE), "")
+                .trim()
+            if (cleanedName.isNotBlank() && cleanedName != updated.displayName) {
+                updated = updated.copy(displayName = cleanedName)
+            }
+            if ((updated.isLlmFork || updated.upstreamRepo.isNotBlank()) &&
+                updated.entryType != EntryType.LLM_FORK
+            ) {
+                updated = updated.copy(entryType = EntryType.LLM_FORK, isLlmFork = true)
+            }
+            // If we fixed a seeded package ID, drop any duplicate auto-added `app:<pkg>` ghost row
+            if (fixedPkg != null) {
+                val dupId = "app:$fixedPkg"
+                if (current.any { it.id == dupId } && rec.id != dupId) {
+                    toDelete.add(dupId)
+                }
+                val dupModId = "mod:$fixedPkg"
+                if (current.any { it.id == dupModId } && rec.id != dupModId) {
+                    toDelete.add(dupModId)
+                }
+            }
+            if (updated != rec) {
+                toUpsert.add(updated)
+                changed = true
+            }
+        }
+
+        if (changed) {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                for (id in toDelete.distinct()) {
+                    db.delete("records", "id = ?", arrayOf(id))
+                }
+                for (r in toUpsert) {
+                    val cv = ContentValues().apply {
+                        put("id", r.id)
+                        put("payload", r.toJson().toString())
+                        put("pkg", r.packageOrModuleId)
+                    }
+                    db.insertWithOnConflict("records", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
     }
 
     @Synchronized

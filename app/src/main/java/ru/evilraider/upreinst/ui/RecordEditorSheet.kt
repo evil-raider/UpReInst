@@ -60,23 +60,31 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
         )
 
         if (rec != null) {
-            b.sheetTitle.text = rec.displayName
+            // App title itself is a compact bordered button that opens the record's link
+            b.btnSheetTitleOpen.text = rec.displayName + if (rec.effectiveOpenUrl().isNotBlank()) "  ↗" else ""
+            b.btnSheetTitleOpen.setOnClickListener {
+                LinkLauncher.openRecord(requireContext(), buildRecordFromForm(rec.id))
+                    .onFailure { toast("Не удалось открыть: ${it.message}") }
+            }
+            b.sheetPackageReadonly.visibility = View.VISIBLE
+            b.sheetPackageReadonly.text = rec.packageOrModuleId.ifBlank { "Без packageName" }
+            b.layoutNewPackage.visibility = View.GONE
+
             val statusLines = buildList {
-                add("Статус: ${rec.installState.label}")
+                add(rec.installState.label)
                 if (rec.installedVersion.isNotBlank()) add("Уст.: ${rec.installedVersion}")
                 if (rec.latestVersion.isNotBlank()) add("Посл.: ${rec.latestVersion}")
                 if (rec.latestUpstreamVersion.isNotBlank()) add("Апстрим: ${rec.latestUpstreamVersion}")
-                if (rec.manualReason.isNotBlank()) add("Ручн.: ${rec.manualReason}")
+                if (rec.manualReason.isNotBlank()) add("Причина: ${rec.manualReason}")
                 if (rec.lastError.isNotBlank()) add("Ошибка: ${rec.lastError}")
                 if (rec.deferredUntilManualCycle) add("Отложено до след. ревизии")
             }
             b.sheetStatus.text = statusLines.joinToString(" • ")
 
             b.editName.setText(rec.displayName)
-            b.editPackage.setText(rec.packageOrModuleId)
-            b.spinnerEntryType.setSelection(entryTypes.indexOf(rec.entryType))
-            b.spinnerSourceType.setSelection(sourceTypes.indexOf(rec.sourceType))
-            b.spinnerPolicy.setSelection(policies.indexOf(rec.updatePolicy))
+            b.spinnerEntryType.setSelection(entryTypes.indexOf(rec.entryType).coerceAtLeast(0))
+            b.spinnerSourceType.setSelection(sourceTypes.indexOf(rec.sourceType).coerceAtLeast(0))
+            b.spinnerPolicy.setSelection(policies.indexOf(rec.updatePolicy).coerceAtLeast(0))
             b.editSourceUrl.setText(rec.sourceUrl)
             b.editBackupUrl.setText(rec.backupSourceUrl)
             b.editUpstreamRepo.setText(rec.upstreamRepo)
@@ -91,23 +99,19 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
                     if (url.isNotBlank()) LinkLauncher.openUrl(requireContext(), url)
                 }
             }
-            b.btnSheetDefer.text = if (rec.deferredUntilManualCycle) "Вернуть в очередь" else "Отложить"
-            b.btnSheetOpen.setOnClickListener {
-                LinkLauncher.openRecord(requireContext(), buildRecordFromForm(rec.id))
-                    .onFailure { toast("Ошибка: ${it.message}") }
-            }
+            b.btnSheetDefer.text = if (rec.deferredUntilManualCycle) "Вернуть" else "Отложить"
             b.btnSheetCheck.setOnClickListener {
                 val updatedInput = buildRecordFromForm(rec.id)
                 app.db.upsert(updatedInput)
                 viewLifecycleOwner.lifecycleScope.launch {
-                    toast("Проверяю…")
+                    toast("Проверяю источник…")
                     val checked = withContext(Dispatchers.IO) {
                         UpdateEngine(app, app.db, app.settings).checkRecord(updatedInput)
                     }
                     val msg = checked.lastError.ifBlank {
                         checked.manualReason.ifBlank {
-                            if (checked.hasAutoUpdateReady) "Доступна обнова: ${checked.latestVersion}"
-                            else "Проверено: ${checked.latestVersion.ifBlank { "ок" }}"
+                            if (checked.hasAutoUpdateReady) "Готово к автообновлению: ${checked.latestVersion}"
+                            else "Актуально: ${checked.latestVersion.ifBlank { "ок" }}"
                         }
                     }
                     toast(msg)
@@ -143,13 +147,14 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             }
             b.btnSheetDelete.setOnClickListener {
                 app.db.delete(rec.id)
-                toast("Удалено из базы")
+                toast("Запись удалена из базы")
                 dismissAllowingStateLoss()
             }
         } else {
-            b.sheetTitle.text = "Новая запись"
-            b.sheetStatus.text = "Укажи имя и источник"
-            b.btnSheetOpen.visibility = View.GONE
+            b.btnSheetTitleOpen.text = "Новая запись"
+            b.sheetPackageReadonly.visibility = View.GONE
+            b.layoutNewPackage.visibility = View.VISIBLE
+            b.sheetStatus.text = "Укажи имя, пакет и источник"
             b.btnSheetCheck.visibility = View.GONE
             b.btnSheetInstall.visibility = View.GONE
             b.btnSheetDefer.visibility = View.GONE
@@ -181,18 +186,19 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
         val forkRepo = if (sourceType == SourceType.GITHUB) {
             SourceClients.extractGitHubOwnerRepo(srcUrl).orEmpty()
         } else base?.forkRepo.orEmpty()
-
+        val pkgId = base?.packageOrModuleId ?: b.editPackage.text?.toString()?.trim().orEmpty()
+        val isFork = entryType == EntryType.LLM_FORK || upRepo.isNotBlank()
         val sourceFixed = base != null && base.sourceType == SourceType.UNKNOWN && sourceType != SourceType.UNKNOWN
 
         return (base ?: AppRecord(id = id, displayName = "")).copy(
             id = id,
             displayName = b.editName.text?.toString()?.trim().orEmpty(),
-            packageOrModuleId = b.editPackage.text?.toString()?.trim().orEmpty(),
-            entryType = entryType,
+            packageOrModuleId = pkgId,
+            entryType = if (isFork) EntryType.LLM_FORK else entryType,
             sourceType = sourceType,
             sourceUrl = srcUrl,
             backupSourceUrl = backupUrl,
-            isLlmFork = upRepo.isNotBlank() || (base?.isLlmFork == true),
+            isLlmFork = isFork,
             forkRepo = forkRepo,
             upstreamRepo = upRepo,
             assetRegex = b.editAssetRegex.text?.toString()?.trim().orEmpty(),

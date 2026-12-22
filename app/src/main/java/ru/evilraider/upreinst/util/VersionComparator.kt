@@ -8,14 +8,14 @@ object VersionComparator {
 
     private val NUM_REGEX = Regex("\\d+")
     private val VERSION_IN_TEXT = Regex(
-        """(?i)(?:^|[\s_\-vV/])(\d+(?:\.\d+){1,4})(?:[\s_\-+a-zA-Z0-9.]*|$)"""
+        """(?i)(?:^|[\s_\-/]|v\.?)\s*(\d+(?:\.\d+){1,4})(?:[\s_\-+a-zA-Z0-9.()]*|$)"""
     )
     private val HASH_SUFFIX = Regex("""-[0-9a-f]{7,40}$""", RegexOption.IGNORE_CASE)
 
     fun normalize(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
         var s = raw.trim()
-        s = s.removePrefix("v").removePrefix("V")
+        s = s.replace(Regex("""(?i)^v\.?\s*"""), "")
         s = s.replace(Regex("(?i)(release|debug|foss|standard|arm64-v8a|armeabi-v7a|x86_64|x86|online)"), "")
         s = s.replace(HASH_SUFFIX, "")
         s = s.trim('-', '_', '.', ' ')

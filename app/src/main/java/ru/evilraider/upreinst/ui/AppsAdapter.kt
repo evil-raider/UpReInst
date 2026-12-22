@@ -4,6 +4,7 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.drawable.Drawable
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.DiffUtil
@@ -38,7 +39,7 @@ class AppsAdapter(
         fun bind(rec: AppRecord) {
             val ctx = b.root.context
 
-            // Strictly 2 lines: user name (+ subtle marker), and package / module ID
+            // Line 1: subtle status marker + clean original name (no "(LLM)")
             val prefix = when {
                 rec.lastError.isNotBlank() -> "⚠ "
                 rec.upstreamUpdateAvailable -> "↻ "
@@ -49,11 +50,39 @@ class AppsAdapter(
                 else -> ""
             }
             b.appName.text = prefix + rec.displayName
+
+            // Line 2: package name or KernelSU module ID
             b.appPackage.text = rec.packageOrModuleId.ifBlank { rec.sourceType.label }
+
+            // Line 3: error (red), user note (muted), or manual reason (amber) — hidden if empty
+            when {
+                rec.lastError.isNotBlank() -> {
+                    b.appNote.visibility = View.VISIBLE
+                    b.appNote.text = rec.lastError
+                    b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.status_err_text))
+                    b.appNote.alpha = 0.9f
+                }
+                rec.note.isNotBlank() -> {
+                    b.appNote.visibility = View.VISIBLE
+                    b.appNote.text = rec.note
+                    b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.pill_neutral_text))
+                    b.appNote.alpha = 0.85f
+                }
+                rec.manualReason.isNotBlank() && !rec.deferredUntilManualCycle -> {
+                    b.appNote.visibility = View.VISIBLE
+                    b.appNote.text = rec.manualReason
+                    b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.status_warn_text))
+                    b.appNote.alpha = 0.9f
+                }
+                else -> {
+                    b.appNote.visibility = View.GONE
+                    b.appNote.text = ""
+                }
+            }
 
             // Icon loading with lightweight cache
             val iconKey = rec.packageOrModuleId
-            val drawable = if (rec.entryType == EntryType.APP && iconKey.isNotBlank()) {
+            val drawable = if (rec.entryType != EntryType.KERNELSU_MODULE && iconKey.isNotBlank()) {
                 iconCache.getOrPut(iconKey) {
                     runCatching { pm.getApplicationIcon(iconKey) }.getOrNull()
                 }
@@ -65,13 +94,13 @@ class AppsAdapter(
                 b.appIcon.setImageResource(R.drawable.ic_module)
                 val tint = when (rec.entryType) {
                     EntryType.KERNELSU_MODULE -> 0xFF7C3AED.toInt()
-                    EntryType.NOTE -> 0xFF64748B.toInt()
+                    EntryType.LLM_FORK -> 0xFF0D9488.toInt()
                     EntryType.APP -> 0xFF1E8E63.toInt()
                 }
                 b.appIcon.imageTintList = ColorStateList.valueOf(tint)
             }
 
-            // Smart contextual pill button on the right
+            // One consistent label = one consistent action
             val (btnText, bgColor, textColor) = when {
                 rec.lastError.isNotBlank() -> Triple(
                     "Сбой",
@@ -79,7 +108,7 @@ class AppsAdapter(
                     ContextCompat.getColor(ctx, R.color.status_err_text)
                 )
                 rec.hasAutoUpdateReady -> Triple(
-                    "Обн",
+                    "Авто",
                     ContextCompat.getColor(ctx, R.color.status_update_bg),
                     ContextCompat.getColor(ctx, R.color.status_update_text)
                 )
@@ -89,17 +118,12 @@ class AppsAdapter(
                     ContextCompat.getColor(ctx, R.color.status_warn_text)
                 )
                 rec.installState == InstallState.NOT_INSTALLED -> Triple(
-                    "Нет",
+                    "Не уст.",
                     ContextCompat.getColor(ctx, R.color.status_err_bg),
                     ContextCompat.getColor(ctx, R.color.status_err_text)
                 )
                 rec.sourceType == SourceType.UNKNOWN -> Triple(
                     "?",
-                    ContextCompat.getColor(ctx, R.color.status_warn_bg),
-                    ContextCompat.getColor(ctx, R.color.status_warn_text)
-                )
-                rec.needsManualReview && !rec.deferredUntilManualCycle -> Triple(
-                    "Откр",
                     ContextCompat.getColor(ctx, R.color.status_warn_bg),
                     ContextCompat.getColor(ctx, R.color.status_warn_text)
                 )

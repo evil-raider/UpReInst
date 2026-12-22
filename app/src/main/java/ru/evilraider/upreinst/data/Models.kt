@@ -6,7 +6,15 @@ import org.json.JSONObject
 enum class EntryType(val label: String) {
     APP("Приложение"),
     KERNELSU_MODULE("KernelSU-модуль"),
-    NOTE("Пункт / заметка")
+    LLM_FORK("Форк (LLM)");
+
+    companion object {
+        fun fromName(value: String?): EntryType = when {
+            value.equals("KERNELSU_MODULE", ignoreCase = true) -> KERNELSU_MODULE
+            value.equals("LLM_FORK", ignoreCase = true) -> LLM_FORK
+            else -> APP
+        }
+    }
 }
 
 enum class SourceType(
@@ -89,24 +97,27 @@ data class AppRecord(
     val upstreamUpdateAvailable: Boolean = false,
     val lastHeadSignature: String = ""
 ) {
+    val effectiveIsFork: Boolean
+        get() = entryType == EntryType.LLM_FORK || isLlmFork || upstreamRepo.isNotBlank()
+
     fun effectiveOpenUrl(): String {
         if (sourceType == SourceType.TELEGRAM && latestPostUrl.isNotBlank()) return latestPostUrl
         if (sourceUrl.isNotBlank()) return sourceUrl
+        if (backupSourceUrl.isNotBlank()) return backupSourceUrl
         if (packageOrModuleId.isNotBlank()) {
             return when (sourceType) {
                 SourceType.GOOGLE_PLAY -> "https://play.google.com/store/apps/details?id=$packageOrModuleId"
                 SourceType.RUSTORE -> "https://www.rustore.ru/catalog/app/$packageOrModuleId"
-                else -> backupSourceUrl
+                else -> ""
             }
         }
-        return backupSourceUrl
+        return ""
     }
 
     fun upstreamCompareUrl(): String {
         if (upstreamRepo.isBlank()) return ""
-        val forkVer = latestForkVersion.ifBlank { installedVersion }
         val upVer = latestUpstreamVersion
-        return if (forkVer.isNotBlank() && upVer.isNotBlank()) {
+        return if (upVer.isNotBlank()) {
             "https://github.com/$upstreamRepo/releases/tag/$upVer"
         } else {
             "https://github.com/$upstreamRepo/releases"
@@ -125,8 +136,18 @@ data class AppRecord(
 
     fun isEligibleForAutoInstall(): Boolean {
         if (updatePolicy != UpdatePolicy.AUTO) return false
-        if (entryType == EntryType.NOTE) return false
         return sourceType.supportsAutoInstall && effectiveOpenUrl().isNotBlank()
+    }
+
+    fun importanceRank(): Int = when {
+        lastError.isNotBlank() -> 0
+        sourceType == SourceType.UNKNOWN -> 1
+        installState == InstallState.NOT_INSTALLED -> 2
+        upstreamUpdateAvailable -> 3
+        hasAutoUpdateReady -> 4
+        shouldAppearInManualQueue() -> 5
+        sourceType == SourceType.GOOGLE_PLAY || sourceType == SourceType.RUSTORE -> 7
+        else -> 6
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -138,7 +159,7 @@ data class AppRecord(
         put("sourceUrl", sourceUrl)
         put("backupSourceType", backupSourceType?.name ?: "")
         put("backupSourceUrl", backupSourceUrl)
-        put("isLlmFork", isLlmFork)
+        put("isLlmFork", effectiveIsFork)
         put("forkRepo", forkRepo)
         put("upstreamRepo", upstreamRepo)
         put("assetRegex", assetRegex)
@@ -167,46 +188,53 @@ data class AppRecord(
     }
 
     companion object {
-        fun fromJson(obj: JSONObject): AppRecord = AppRecord(
-            id = obj.optString("id"),
-            displayName = obj.optString("displayName"),
-            packageOrModuleId = obj.optString("packageOrModuleId"),
-            entryType = EntryType.entries.firstOrNull {
-                it.name == obj.optString("entryType")
-            } ?: EntryType.APP,
-            sourceType = SourceType.fromName(obj.optString("sourceType")),
-            sourceUrl = obj.optString("sourceUrl"),
-            backupSourceType = obj.optString("backupSourceType").takeIf { it.isNotBlank() }?.let {
-                SourceType.fromName(it)
-            },
-            backupSourceUrl = obj.optString("backupSourceUrl"),
-            isLlmFork = obj.optBoolean("isLlmFork", false),
-            forkRepo = obj.optString("forkRepo"),
-            upstreamRepo = obj.optString("upstreamRepo"),
-            assetRegex = obj.optString("assetRegex"),
-            fourPdaKeyword = obj.optString("fourPdaKeyword"),
-            updatePolicy = UpdatePolicy.fromName(obj.optString("updatePolicy")),
-            note = obj.optString("note"),
-            installedVersion = obj.optString("installedVersion"),
-            installedVersionCode = obj.optLong("installedVersionCode", 0L),
-            latestVersion = obj.optString("latestVersion"),
-            latestAssetUrl = obj.optString("latestAssetUrl"),
-            latestPostUrl = obj.optString("latestPostUrl"),
-            latestForkVersion = obj.optString("latestForkVersion"),
-            latestUpstreamVersion = obj.optString("latestUpstreamVersion"),
-            installState = InstallState.fromName(obj.optString("installState")),
-            lastError = obj.optString("lastError"),
-            deferredUntilManualCycle = obj.optBoolean("deferredUntilManualCycle", false),
-            deferredAtEpochMs = obj.optLong("deferredAtEpochMs", 0L),
-            lastCheckedAtEpochMs = obj.optLong("lastCheckedAtEpochMs", 0L),
-            lastUpdatedAtEpochMs = obj.optLong("lastUpdatedAtEpochMs", 0L),
-            addedAtEpochMs = obj.optLong("addedAtEpochMs", System.currentTimeMillis()),
-            needsManualReview = obj.optBoolean("needsManualReview", false),
-            manualReason = obj.optString("manualReason"),
-            hasAutoUpdateReady = obj.optBoolean("hasAutoUpdateReady", false),
-            upstreamUpdateAvailable = obj.optBoolean("upstreamUpdateAvailable", false),
-            lastHeadSignature = obj.optString("lastHeadSignature")
-        )
+        fun fromJson(obj: JSONObject): AppRecord {
+            val rawEntry = obj.optString("entryType")
+            val isFork = obj.optBoolean("isLlmFork", false)
+            val parsedEntry = when {
+                rawEntry.equals("KERNELSU_MODULE", ignoreCase = true) -> EntryType.KERNELSU_MODULE
+                rawEntry.equals("LLM_FORK", ignoreCase = true) || isFork -> EntryType.LLM_FORK
+                else -> EntryType.APP
+            }
+            return AppRecord(
+                id = obj.optString("id"),
+                displayName = obj.optString("displayName"),
+                packageOrModuleId = obj.optString("packageOrModuleId"),
+                entryType = parsedEntry,
+                sourceType = SourceType.fromName(obj.optString("sourceType")),
+                sourceUrl = obj.optString("sourceUrl"),
+                backupSourceType = obj.optString("backupSourceType").takeIf { it.isNotBlank() }?.let {
+                    SourceType.fromName(it)
+                },
+                backupSourceUrl = obj.optString("backupSourceUrl"),
+                isLlmFork = isFork || parsedEntry == EntryType.LLM_FORK,
+                forkRepo = obj.optString("forkRepo"),
+                upstreamRepo = obj.optString("upstreamRepo"),
+                assetRegex = obj.optString("assetRegex"),
+                fourPdaKeyword = obj.optString("fourPdaKeyword"),
+                updatePolicy = UpdatePolicy.fromName(obj.optString("updatePolicy")),
+                note = obj.optString("note"),
+                installedVersion = obj.optString("installedVersion"),
+                installedVersionCode = obj.optLong("installedVersionCode", 0L),
+                latestVersion = obj.optString("latestVersion"),
+                latestAssetUrl = obj.optString("latestAssetUrl"),
+                latestPostUrl = obj.optString("latestPostUrl"),
+                latestForkVersion = obj.optString("latestForkVersion"),
+                latestUpstreamVersion = obj.optString("latestUpstreamVersion"),
+                installState = InstallState.fromName(obj.optString("installState")),
+                lastError = obj.optString("lastError"),
+                deferredUntilManualCycle = obj.optBoolean("deferredUntilManualCycle", false),
+                deferredAtEpochMs = obj.optLong("deferredAtEpochMs", 0L),
+                lastCheckedAtEpochMs = obj.optLong("lastCheckedAtEpochMs", 0L),
+                lastUpdatedAtEpochMs = obj.optLong("lastUpdatedAtEpochMs", 0L),
+                addedAtEpochMs = obj.optLong("addedAtEpochMs", System.currentTimeMillis()),
+                needsManualReview = obj.optBoolean("needsManualReview", false),
+                manualReason = obj.optString("manualReason"),
+                hasAutoUpdateReady = obj.optBoolean("hasAutoUpdateReady", false),
+                upstreamUpdateAvailable = obj.optBoolean("upstreamUpdateAvailable", false),
+                lastHeadSignature = obj.optString("lastHeadSignature")
+            )
+        }
     }
 }
 
@@ -262,16 +290,21 @@ data class QueueState(
     }
 }
 
+/**
+ * Filter chips ordered by importance with Play & RuStore placed at the far right.
+ */
 enum class ListFilter(val label: String) {
     ALL("Все"),
-    MANUAL("Ручные"),
-    UPDATES("Обновл."),
+    ERROR("Сбой"),
     NOT_INSTALLED("Не уст."),
-    GOOGLE_PLAY("Play"),
-    RUSTORE("RuStore"),
+    UNKNOWN("?"),
+    MANUAL("Руч."),
+    AUTO("Авто"),
+    FORKS("Форки"),
     GITHUB("GitHub"),
     FOUR_PDA("4PDA"),
     TELEGRAM("TG"),
     KERNELSU("KernelSU"),
-    FORKS("Форки")
+    GOOGLE_PLAY("Play"),
+    RUSTORE("RuStore")
 }

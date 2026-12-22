@@ -183,11 +183,10 @@ object SourceClients {
 
     fun fetchRuStoreVersion(packageName: String): Result<String> = runCatching {
         require(packageName.isNotBlank()) { "Пустой packageName" }
-        val url = "https://backapi.rustore.ru/applicationData/overallInfo/$packageName"
-        val text = executeGet(url).getOrThrow()
-        val body = JSONObject(text).optJSONObject("body")
-            ?: throw IllegalStateException("Пустой ответ RuStore API")
-        val ver = body.optString("versionName").trim()
+        val webUrl = "https://www.rustore.ru/catalog/app/$packageName"
+        val html = executeGet(webUrl).getOrThrow()
+        val verMatch = Regex("""\\?"versionName\\?"\s*:\s*\\?"([0-9][0-9A-Za-z.\-_]*)""").find(html)
+        val ver = verMatch?.groupValues?.getOrNull(1)?.trim().orEmpty()
         if (ver.isBlank()) throw IllegalStateException("RuStore не вернул versionName")
         ver
     }
@@ -333,13 +332,21 @@ object SourceClients {
 
         var bestOverall: TelegramPostMatch? = null
         var lastError: String? = null
+        var looksPrivate = false
         for (url in candidateUrls) {
             val htmlRes = executeGet(url)
             if (htmlRes.isFailure) {
                 lastError = htmlRes.exceptionOrNull()?.message
                 continue
             }
-            val match = TelegramChannelParser.findBestPost(htmlRes.getOrThrow(), channel, terms)
+            val html = htmlRes.getOrThrow()
+            if (html.contains("made our main channel private", ignoreCase = true) ||
+                html.contains("channel is private", ignoreCase = true) ||
+                html.contains("join the main channel", ignoreCase = true)
+            ) {
+                looksPrivate = true
+            }
+            val match = TelegramChannelParser.findBestPost(html, channel, terms)
             if (match != null) {
                 if (bestOverall == null) {
                     bestOverall = match
@@ -353,7 +360,11 @@ object SourceClients {
         }
 
         if (bestOverall == null) {
-            val hint = lastError?.let { "TG недоступен: $it" } ?: "TG: пост по «${terms.first()}» не найден"
+            val hint = when {
+                looksPrivate -> "TG: канал переехал в приват — открой вручную"
+                lastError != null -> "TG недоступен: $lastError"
+                else -> "TG: пост по «${terms.first()}» не найден"
+            }
             return TelegramCheckResult(null, hint)
         }
         val verText = bestOverall.version.ifBlank { "без версии" }

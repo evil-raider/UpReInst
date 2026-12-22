@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:paddingHorizontal="12dp"
@@ -29,24 +30,34 @@
                 android:id="@+id/btnSync"
                 style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="34dp"
                 android:layout_weight="1"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:text="Синхр. софт"
-                android:textSize="12sp" />
+                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:insetLeft="0dp"
+            android:insetRight="0dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnCheckAll"
                 style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="34dp"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:text="Проверить всё"
-                android:textSize="12sp" />
+                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:insetLeft="0dp"
+            android:insetRight="0dp" />
         </LinearLayout>
 
         <LinearLayout
@@ -58,24 +69,34 @@
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnAutoUpdateNow"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="34dp"
                 android:layout_weight="1"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:text="Автообновить"
-                android:textSize="12sp" />
+                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:insetLeft="0dp"
+            android:insetRight="0dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnAddManual"
                 style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="34dp"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:text="+ Добавить"
-                android:textSize="12sp" />
+                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:insetLeft="0dp"
+            android:insetRight="0dp" />
         </LinearLayout>
 
         <LinearLayout
@@ -88,24 +109,34 @@
                 android:id="@+id/btnStartManualQueue"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="34dp"
                 android:layout_weight="1"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:text="Конвейер (руч.)"
-                android:textSize="11.5sp" />
+                android:textSize="11.5sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:insetLeft="0dp"
+            android:insetRight="0dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnStartFullQueue"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="34dp"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:text="Конвейер (все)"
-                android:textSize="11.5sp" />
+                android:textSize="11.5sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:insetLeft="0dp"
+            android:insetRight="0dp" />
         </LinearLayout>
 
         <LinearLayout
@@ -118,24 +149,34 @@
                 android:id="@+id/btnBackupNow"
                 style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="34dp"
                 android:layout_weight="1"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:text="Бэкап сейчас"
-                android:textSize="12sp" />
+                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:insetLeft="0dp"
+            android:insetRight="0dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnRestoreBackup"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="34dp"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:text="Восстановить"
-                android:textSize="12sp" />
+                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:insetLeft="0dp"
+            android:insetRight="0dp" />
         </LinearLayout>
 
         <LinearLayout
@@ -148,24 +189,34 @@
                 android:id="@+id/btnFourPdaLogin"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="34dp"
                 android:layout_weight="1"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:text="Вход в 4PDA"
-                android:textSize="12sp" />
+                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:insetLeft="0dp"
+            android:insetRight="0dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnShowLog"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="34dp"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:text="Лог работы"
-                android:textSize="12sp" />
+                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:insetLeft="0dp"
+            android:insetRight="0dp" />
         </LinearLayout>
 
         <TextView
@@ -225,7 +276,11 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:hint="Авто (дн.)">
+                android:hint="Авто (дн.)"
+                app:boxCornerRadiusTopStart="4dp"
+                app:boxCornerRadiusTopEnd="4dp"
+                app:boxCornerRadiusBottomStart="4dp"
+                app:boxCornerRadiusBottomEnd="4dp">
 
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/editAutoDays"
@@ -241,7 +296,11 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:hint="Ручн. (дн.)">
+                android:hint="Ручн. (дн.)"
+                app:boxCornerRadiusTopStart="4dp"
+                app:boxCornerRadiusTopEnd="4dp"
+                app:boxCornerRadiusBottomStart="4dp"
+                app:boxCornerRadiusBottomEnd="4dp">
 
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/editManualDays"
@@ -257,7 +316,11 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:hint="Бэкап (дн.)">
+                android:hint="Бэкап (дн.)"
+                app:boxCornerRadiusTopStart="4dp"
+                app:boxCornerRadiusTopEnd="4dp"
+                app:boxCornerRadiusBottomStart="4dp"
+                app:boxCornerRadiusBottomEnd="4dp">
 
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/editBackupDays"
@@ -273,7 +336,11 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:hint="Копий">
+                android:hint="Копий"
+                app:boxCornerRadiusTopStart="4dp"
+                app:boxCornerRadiusTopEnd="4dp"
+                app:boxCornerRadiusBottomStart="4dp"
+                app:boxCornerRadiusBottomEnd="4dp">
 
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/editKeepCount"
@@ -310,7 +377,11 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="2"
-                android:hint="Пакет лаунчера">
+                android:hint="Пакет лаунчера"
+                app:boxCornerRadiusTopStart="4dp"
+                app:boxCornerRadiusTopEnd="4dp"
+                app:boxCornerRadiusBottomStart="4dp"
+                app:boxCornerRadiusBottomEnd="4dp">
 
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/editLauncherPkg"
@@ -325,7 +396,11 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:hint="Пауза (мс)">
+                android:hint="Пауза (мс)"
+                app:boxCornerRadiusTopStart="4dp"
+                app:boxCornerRadiusTopEnd="4dp"
+                app:boxCornerRadiusBottomStart="4dp"
+                app:boxCornerRadiusBottomEnd="4dp">
 
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/editReturnDelay"
@@ -353,12 +428,17 @@
             android:id="@+id/btnOverlayPerm"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="match_parent"
-            android:layout_height="38dp"
+            android:layout_height="34dp"
             android:layout_marginTop="6dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:text="Право «Поверх других окон» (для кнопки Пауза)"
-            android:textSize="11.5sp" />
+            android:textSize="11.5sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:insetLeft="0dp"
+            android:insetRight="0dp" />
 
         <!-- Google Drive OAuth 2.0 -->
         <TextView
@@ -382,7 +462,11 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:hint="OAuth Client ID (...apps.googleusercontent.com)">
+            android:hint="OAuth Client ID (...apps.googleusercontent.com)"
+                app:boxCornerRadiusTopStart="4dp"
+                app:boxCornerRadiusTopEnd="4dp"
+                app:boxCornerRadiusBottomStart="4dp"
+                app:boxCornerRadiusBottomEnd="4dp">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/editDriveClientId"
@@ -401,23 +485,33 @@
                 android:id="@+id/btnDriveConnect"
                 style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="0dp"
-                android:layout_height="38dp"
+                android:layout_height="34dp"
                 android:layout_weight="1"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:text="Подключить Диск"
-                android:textSize="12sp" />
+                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:insetLeft="0dp"
+            android:insetRight="0dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnDriveGuide"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
+                android:layout_height="34dp"
                 android:layout_marginStart="4dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:text="Инструкция"
-                android:textSize="12sp" />
+                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:insetLeft="0dp"
+            android:insetRight="0dp" />
         </LinearLayout>
 
         <!-- Optional GitHub token -->
@@ -434,7 +528,11 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:hint="Токен для повышения лимита API (ghp_...)">
+            android:hint="Токен для повышения лимита API (ghp_...)"
+                app:boxCornerRadiusTopStart="4dp"
+                app:boxCornerRadiusTopEnd="4dp"
+                app:boxCornerRadiusBottomStart="4dp"
+                app:boxCornerRadiusBottomEnd="4dp">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/editGithubToken"
@@ -447,9 +545,14 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnSaveSettings"
             android:layout_width="match_parent"
-            android:layout_height="44dp"
+            android:layout_height="34dp"
             android:layout_marginTop="12dp"
-            android:text="Сохранить настройки" />
+            android:text="Сохранить настройки"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:insetLeft="0dp"
+            android:insetRight="0dp" />
 
         <TextView
             android:id="@+id/versionFooter"

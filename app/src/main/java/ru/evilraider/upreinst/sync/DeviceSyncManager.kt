@@ -29,18 +29,27 @@ class DeviceSyncManager(
 
     fun syncAll(): SyncSummary {
         val pm = context.packageManager
-        val existingById = db.getAllRecords().associateBy { it.id }.toMutableMap()
-        val existingByPkg = db.getAllRecords()
-            .filter { it.packageOrModuleId.isNotBlank() && it.entryType == EntryType.APP }
+        val allRecords = db.getAllRecords()
+        val existingByPkg = allRecords
+            .filter { it.packageOrModuleId.isNotBlank() && it.entryType != EntryType.KERNELSU_MODULE }
             .associateBy { it.packageOrModuleId }
             .toMutableMap()
-        val existingByMod = db.getAllRecords()
+        val existingByPkgLower = allRecords
+            .filter { it.packageOrModuleId.isNotBlank() && it.entryType != EntryType.KERNELSU_MODULE }
+            .associateBy { it.packageOrModuleId.lowercase() }
+            .toMutableMap()
+        val unmatchedSeedsByName = allRecords
+            .filter { it.id.startsWith("seed:") && it.entryType != EntryType.KERNELSU_MODULE }
+            .associateBy { it.displayName.lowercase().replace(Regex("[^a-zа-яё0-9]+"), "") }
+            .toMutableMap()
+        val existingByMod = allRecords
             .filter { it.packageOrModuleId.isNotBlank() && it.entryType == EntryType.KERNELSU_MODULE }
             .associateBy { it.packageOrModuleId }
             .toMutableMap()
 
         val installedApps = getInstalledUserApps(pm)
         val seenAppPkgs = mutableSetOf<String>()
+        val idsToDelete = mutableListOf<String>()
         var added = 0
         var updated = 0
         var notInstalled = 0
@@ -52,10 +61,30 @@ class DeviceSyncManager(
             if (pkg == context.packageName) continue
             seenAppPkgs.add(pkg)
             val label = pkgInfo.applicationInfo?.loadLabel(pm)?.toString()?.trim().orEmpty().ifBlank { pkg }
+            val labelKey = label.lowercase().replace(Regex("[^a-zа-яё0-9]+"), "")
             val verName = pkgInfo.versionName.orEmpty()
             val verCode = getVersionCode(pkgInfo)
             val detectedSource = detectInstallerSource(pm, pkg)
-            val existing = existingByPkg[pkg]
+            val directMatch = existingByPkg[pkg] ?: existingByPkgLower[pkg.lowercase()]
+            val seedMatch = if (directMatch == null && labelKey.length >= 4) {
+                unmatchedSeedsByName.entries.firstOrNull { (k, rec) ->
+                    rec.packageOrModuleId !in seenAppPkgs &&
+                        (k == labelKey || (k.length >= 6 && labelKey.contains(k)) || (labelKey.length >= 6 && k.contains(labelKey)))
+                }?.value
+            } else null
+            val existing = directMatch ?: seedMatch
+            if (seedMatch != null) {
+                // Rebind seeded record to the real installed package and remove any duplicate auto-added ghost
+                unmatchedSeedsByName.values.remove(seedMatch)
+                existingByPkg.remove(seedMatch.packageOrModuleId)
+                existingByPkgLower.remove(seedMatch.packageOrModuleId.lowercase())
+                existingByPkg[pkg] = seedMatch
+                existingByPkgLower[pkg.lowercase()] = seedMatch
+                val dupId = "app:$pkg"
+                if (dupId != seedMatch.id && allRecords.any { it.id == dupId }) {
+                    idsToDelete.add(dupId)
+                }
+            }
 
             if (existing != null) {
                 val upgradedSource = if (existing.sourceType == SourceType.UNKNOWN &&
@@ -66,7 +95,8 @@ class DeviceSyncManager(
                 } else existing.sourceUrl
                 val resolvedUnknown = existing.sourceType == SourceType.UNKNOWN &&
                     upgradedSource != SourceType.UNKNOWN
-                val changed = existing.installedVersion != verName ||
+                val changed = existing.packageOrModuleId != pkg ||
+                    existing.installedVersion != verName ||
                     existing.installedVersionCode != verCode ||
                     existing.installState != InstallState.INSTALLED ||
                     existing.sourceType != upgradedSource ||
@@ -74,6 +104,7 @@ class DeviceSyncManager(
 
                 if (changed) {
                     val rec = existing.copy(
+                        packageOrModuleId = pkg,
                         displayName = existing.displayName.ifBlank { label },
                         installedVersion = verName,
                         installedVersionCode = verCode,
@@ -210,6 +241,9 @@ class DeviceSyncManager(
 
         if (toUpsert.isNotEmpty()) {
             db.upsertAll(toUpsert.distinctBy { it.id })
+        }
+        idsToDelete.distinct().forEach { dupId ->
+            db.delete(dupId)
         }
 
         AppLog.log(

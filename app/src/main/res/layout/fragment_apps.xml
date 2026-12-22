@@ -25,21 +25,33 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:background="@drawable/bg_status_pill"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="4dp"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="3dp"
                 android:text="Root …"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/pillUpdates"
+                android:id="@+id/pillErrors"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="5dp"
+                android:layout_marginStart="4dp"
                 android:background="@drawable/bg_status_pill"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="4dp"
-                android:text="Обн: 0"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="3dp"
+                android:text="Сбой: 0"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/pillAuto"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_status_pill"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="3dp"
+                android:text="Авто: 0"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
 
@@ -47,11 +59,11 @@
                 android:id="@+id/pillManual"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="5dp"
+                android:layout_marginStart="4dp"
                 android:background="@drawable/bg_status_pill"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="4dp"
-                android:text="Руч: 0"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="3dp"
+                android:text="Руч.: 0"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
 
@@ -59,11 +71,11 @@
                 android:id="@+id/pillNotInstalled"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="5dp"
+                android:layout_marginStart="4dp"
                 android:background="@drawable/bg_status_pill"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="4dp"
-                android:text="Нет: 0"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="3dp"
+                android:text="Не уст.: 0"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
 
@@ -71,10 +83,10 @@
                 android:id="@+id/pillBackup"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="5dp"
+                android:layout_marginStart="4dp"
                 android:background="@drawable/bg_status_pill"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="4dp"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="3dp"
                 android:text="Бэкап: —"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
@@ -91,8 +103,8 @@
         android:background="@drawable/bg_status_pill"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="10dp"
-        android:paddingVertical="5dp"
+        android:paddingHorizontal="8dp"
+        android:paddingVertical="4dp"
         android:visibility="gone">
 
         <TextView
@@ -109,28 +121,32 @@
             android:id="@+id/btnQueueToggle"
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
-            android:layout_height="28dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingHorizontal="8dp"
-            android:text="Далее"
-            android:textSize="11.5sp" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnQueueStop"
-            style="@style/Widget.Material3.Button.TextButton"
-            android:layout_width="wrap_content"
-            android:layout_height="28dp"
+            android:layout_height="26dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:text="Далее"
+            android:textSize="11.5sp"
+            app:cornerRadius="4dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnQueueStop"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="26dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
             android:text="Стоп"
             android:textColor="@color/status_err_text"
-            android:textSize="11.5sp" />
+            android:textSize="11.5sp"
+            app:cornerRadius="4dp" />
     </LinearLayout>
 
     <!-- Compact search bar -->
@@ -140,6 +156,10 @@
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="8dp"
         android:hint="@string/search_hint"
+        app:boxCornerRadiusBottomEnd="4dp"
+        app:boxCornerRadiusBottomStart="4dp"
+        app:boxCornerRadiusTopEnd="4dp"
+        app:boxCornerRadiusTopStart="4dp"
         app:endIconMode="clear_text">
 
         <com.google.android.material.textfield.TextInputEditText
@@ -149,15 +169,15 @@
             android:imeOptions="actionSearch"
             android:inputType="text"
             android:maxLines="1"
-            android:paddingVertical="8dp"
-            android:textSize="13.5sp" />
+            android:paddingVertical="7dp"
+            android:textSize="13sp" />
     </com.google.android.material.textfield.TextInputLayout>
 
     <!-- Filter chips -->
     <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
+        android:layout_marginTop="4dp"
         android:paddingHorizontal="8dp"
         android:scrollbars="none">
 
@@ -177,6 +197,7 @@
         android:layout_height="wrap_content"
         android:alpha="0.65"
         android:paddingHorizontal="10dp"
+        android:paddingTop="2dp"
         android:paddingBottom="2dp"
         android:text="0"
         android:textSize="10.5sp" />

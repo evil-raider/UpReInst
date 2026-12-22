@@ -40,7 +40,6 @@ class AppsFragment : Fragment() {
     private lateinit var adapter: AppsAdapter
     private var currentFilter = ListFilter.ALL
     private var searchQuery = ""
-    private var rootOk: Boolean? = null
     private val chipIds = HashMap<ListFilter, Int>()
 
     override fun onCreateView(
@@ -54,6 +53,7 @@ class AppsFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val app = requireActivity().application as UpReInstApp
+        val d = resources.displayMetrics.density
 
         adapter = AppsAdapter(
             pm = requireContext().packageManager,
@@ -65,19 +65,45 @@ class AppsFragment : Fragment() {
         b.appsRecycler.layoutManager = LinearLayoutManager(requireContext())
         b.appsRecycler.adapter = adapter
 
-        // Build filter chips dynamically
+        // Build compact square-ish (4dp/~10px) filter chips with muted status-matched selection color
+        val stateChecked = intArrayOf(android.R.attr.state_checked)
+        val stateNormal = intArrayOf(-android.R.attr.state_checked)
         for (filter in ListFilter.entries) {
+            val (checkedBg, checkedText) = chipColorsFor(filter)
             val chip = Chip(requireContext()).apply {
                 id = View.generateViewId()
                 text = filter.label
                 isCheckable = true
+                isCheckedIconVisible = false
                 isChecked = filter == ListFilter.ALL
-                textSize = 11.5f
-                chipMinHeight = resources.displayMetrics.density * 28
+                textSize = 11f
+                chipCornerRadius = 4f * d
+                chipMinHeight = 27f * d
+                setEnsureMinTouchTargetSize(false)
+                chipStartPadding = 7f * d
+                chipEndPadding = 7f * d
+                textStartPadding = 2f * d
+                textEndPadding = 2f * d
+                chipBackgroundColor = ColorStateList(
+                    arrayOf(stateChecked, stateNormal),
+                    intArrayOf(checkedBg, 0x00000000)
+                )
+                setTextColor(
+                    ColorStateList(
+                        arrayOf(stateChecked, stateNormal),
+                        intArrayOf(checkedText, ContextCompat.getColor(context, R.color.pill_neutral_text))
+                    )
+                )
+                chipStrokeWidth = 1f * d
+                chipStrokeColor = ColorStateList(
+                    arrayOf(stateChecked, stateNormal),
+                    intArrayOf(checkedText and 0x55FFFFFF, 0x33888888)
+                )
             }
             chipIds[filter] = chip.id
             b.filterChipGroup.addView(chip)
         }
+
         b.filterChipGroup.setOnCheckedStateChangeListener { _, checkedIds ->
             val checkedId = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
             currentFilter = chipIds.entries.firstOrNull { it.value == checkedId }?.key ?: ListFilter.ALL
@@ -89,9 +115,10 @@ class AppsFragment : Fragment() {
             renderList(app.db.recordsFlow.value)
         }
 
-        // Tappable top status pills
+        // Tappable top status pills mapped cleanly to filters
         b.pillRoot.setOnClickListener { checkRootAsync() }
-        b.pillUpdates.setOnClickListener { selectFilter(ListFilter.UPDATES) }
+        b.pillErrors.setOnClickListener { selectFilter(ListFilter.ERROR) }
+        b.pillAuto.setOnClickListener { selectFilter(ListFilter.AUTO) }
         b.pillManual.setOnClickListener { selectFilter(ListFilter.MANUAL) }
         b.pillNotInstalled.setOnClickListener { selectFilter(ListFilter.NOT_INSTALLED) }
         b.pillBackup.setOnClickListener {
@@ -119,7 +146,6 @@ class AppsFragment : Fragment() {
             }
         }
 
-        // Observe DB & queue state reactively
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
@@ -136,7 +162,6 @@ class AppsFragment : Fragment() {
             }
         }
 
-        // Initial background device sync + root check once on startup
         checkRootAsync()
         if (app.db.recordsFlow.value.none { it.installState == InstallState.INSTALLED }) {
             viewLifecycleOwner.lifecycleScope.launch {
@@ -144,6 +169,26 @@ class AppsFragment : Fragment() {
                     DeviceSyncManager(app, app.db).syncAll()
                 }
             }
+        }
+    }
+
+    private fun chipColorsFor(filter: ListFilter): Pair<Int, Int> {
+        val ctx = requireContext()
+        return when (filter) {
+            ListFilter.ERROR, ListFilter.NOT_INSTALLED ->
+                ContextCompat.getColor(ctx, R.color.status_err_bg) to
+                    ContextCompat.getColor(ctx, R.color.status_err_text)
+            ListFilter.AUTO ->
+                ContextCompat.getColor(ctx, R.color.status_update_bg) to
+                    ContextCompat.getColor(ctx, R.color.status_update_text)
+            ListFilter.MANUAL, ListFilter.UNKNOWN ->
+                ContextCompat.getColor(ctx, R.color.status_warn_bg) to
+                    ContextCompat.getColor(ctx, R.color.status_warn_text)
+            ListFilter.FORKS, ListFilter.KERNELSU ->
+                0x227C3AED to 0xFF6D28D9.toInt()
+            else ->
+                ContextCompat.getColor(ctx, R.color.status_ok_bg) to
+                    ContextCompat.getColor(ctx, R.color.status_ok_text)
         }
     }
 
@@ -155,8 +200,14 @@ class AppsFragment : Fragment() {
         }
     }
 
+    /** Exact 1-to-1 action matching the label shown on the row's right button. */
     private fun handleQuickAction(app: UpReInstApp, rec: AppRecord) {
         when {
+            rec.lastError.isNotBlank() ||
+                rec.installState == InstallState.NOT_INSTALLED ||
+                rec.sourceType == SourceType.UNKNOWN -> {
+                RecordEditorSheet.newInstance(rec.id).show(parentFragmentManager, "edit")
+            }
             rec.hasAutoUpdateReady -> {
                 viewLifecycleOwner.lifecycleScope.launch {
                     toast("Root-установка: ${rec.displayName}…")
@@ -171,9 +222,6 @@ class AppsFragment : Fragment() {
                 LinkLauncher.openUrl(requireContext(), rec.upstreamCompareUrl())
                     .onFailure { toast("Ошибка: ${it.message}") }
             }
-            rec.sourceType == SourceType.UNKNOWN || rec.installState == InstallState.NOT_INSTALLED -> {
-                RecordEditorSheet.newInstance(rec.id).show(parentFragmentManager, "edit")
-            }
             else -> {
                 LinkLauncher.openRecord(requireContext(), rec)
                     .onFailure {
@@ -186,7 +234,6 @@ class AppsFragment : Fragment() {
     private fun checkRootAsync() {
         viewLifecycleOwner.lifecycleScope.launch {
             val ok = withContext(Dispatchers.IO) { RootShell.isRootAvailable() }
-            rootOk = ok
             if (_binding != null) {
                 val ctx = requireContext()
                 b.pillRoot.text = if (ok) "Root OK" else "Root НЕТ"
@@ -202,19 +249,28 @@ class AppsFragment : Fragment() {
 
     private fun updateStatusStrip(app: UpReInstApp, records: List<AppRecord>) {
         val ctx = requireContext()
-        val updCount = records.count { it.hasAutoUpdateReady }
+        val errCount = records.count { it.lastError.isNotBlank() }
+        val autoCount = records.count { it.hasAutoUpdateReady }
         val manualCount = records.count { it.shouldAppearInManualQueue() }
         val missingCount = records.count { it.installState == InstallState.NOT_INSTALLED }
 
-        b.pillUpdates.text = "Обн: $updCount"
-        b.pillUpdates.backgroundTintList = ColorStateList.valueOf(
-            ContextCompat.getColor(ctx, if (updCount > 0) R.color.status_update_bg else R.color.pill_neutral_bg)
+        b.pillErrors.text = "Сбой: $errCount"
+        b.pillErrors.backgroundTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(ctx, if (errCount > 0) R.color.status_err_bg else R.color.pill_neutral_bg)
         )
-        b.pillUpdates.setTextColor(
-            ContextCompat.getColor(ctx, if (updCount > 0) R.color.status_update_text else R.color.pill_neutral_text)
+        b.pillErrors.setTextColor(
+            ContextCompat.getColor(ctx, if (errCount > 0) R.color.status_err_text else R.color.pill_neutral_text)
         )
 
-        b.pillManual.text = "Руч: $manualCount"
+        b.pillAuto.text = "Авто: $autoCount"
+        b.pillAuto.backgroundTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(ctx, if (autoCount > 0) R.color.status_update_bg else R.color.pill_neutral_bg)
+        )
+        b.pillAuto.setTextColor(
+            ContextCompat.getColor(ctx, if (autoCount > 0) R.color.status_update_text else R.color.pill_neutral_text)
+        )
+
+        b.pillManual.text = "Руч.: $manualCount"
         b.pillManual.backgroundTintList = ColorStateList.valueOf(
             ContextCompat.getColor(ctx, if (manualCount > 0) R.color.status_warn_bg else R.color.pill_neutral_bg)
         )
@@ -222,7 +278,7 @@ class AppsFragment : Fragment() {
             ContextCompat.getColor(ctx, if (manualCount > 0) R.color.status_warn_text else R.color.pill_neutral_text)
         )
 
-        b.pillNotInstalled.text = "Нет: $missingCount"
+        b.pillNotInstalled.text = "Не уст.: $missingCount"
         b.pillNotInstalled.backgroundTintList = ColorStateList.valueOf(
             ContextCompat.getColor(ctx, if (missingCount > 0) R.color.status_err_bg else R.color.pill_neutral_bg)
         )
@@ -261,31 +317,30 @@ class AppsFragment : Fragment() {
         val filtered = records.filter { rec ->
             val matchFilter = when (currentFilter) {
                 ListFilter.ALL -> true
-                ListFilter.MANUAL -> rec.shouldAppearInManualQueue()
-                ListFilter.UPDATES -> rec.hasAutoUpdateReady
+                ListFilter.ERROR -> rec.lastError.isNotBlank()
                 ListFilter.NOT_INSTALLED -> rec.installState == InstallState.NOT_INSTALLED
-                ListFilter.GOOGLE_PLAY -> rec.sourceType == SourceType.GOOGLE_PLAY
-                ListFilter.RUSTORE -> rec.sourceType == SourceType.RUSTORE
+                ListFilter.UNKNOWN -> rec.sourceType == SourceType.UNKNOWN
+                ListFilter.MANUAL -> rec.shouldAppearInManualQueue()
+                ListFilter.AUTO -> rec.hasAutoUpdateReady
+                ListFilter.FORKS -> rec.effectiveIsFork
                 ListFilter.GITHUB -> rec.sourceType == SourceType.GITHUB
                 ListFilter.FOUR_PDA -> rec.sourceType == SourceType.FOUR_PDA
                 ListFilter.TELEGRAM -> rec.sourceType == SourceType.TELEGRAM
                 ListFilter.KERNELSU -> rec.entryType == EntryType.KERNELSU_MODULE ||
                     rec.sourceType == SourceType.KERNELSU_REPO
-                ListFilter.FORKS -> rec.isLlmFork || rec.upstreamRepo.isNotBlank()
+                ListFilter.GOOGLE_PLAY -> rec.sourceType == SourceType.GOOGLE_PLAY
+                ListFilter.RUSTORE -> rec.sourceType == SourceType.RUSTORE
             }
             if (!matchFilter) return@filter false
             if (q.isBlank()) return@filter true
             rec.displayName.lowercase().contains(q) ||
                 rec.packageOrModuleId.lowercase().contains(q) ||
-                rec.note.lowercase().contains(q)
+                rec.note.lowercase().contains(q) ||
+                rec.lastError.lowercase().contains(q)
         }
-        // Sort actionable items to top
+        // Sort by importance: Errors -> ? -> Not installed -> Fork -> Auto -> Manual -> Normal -> Play/RuStore bottom
         val sorted = filtered.sortedWith(
-            compareByDescending<AppRecord> { it.lastError.isNotBlank() }
-                .thenByDescending { it.hasAutoUpdateReady }
-                .thenByDescending { it.upstreamUpdateAvailable }
-                .thenByDescending { it.installState == InstallState.NOT_INSTALLED }
-                .thenByDescending { it.shouldAppearInManualQueue() }
+            compareBy<AppRecord> { it.importanceRank() }
                 .thenBy { it.displayName.lowercase() }
         )
         adapter.submitList(sorted)

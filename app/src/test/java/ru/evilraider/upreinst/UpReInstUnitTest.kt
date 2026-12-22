@@ -170,9 +170,42 @@ class UpReInstUnitTest {
         assertEquals("https://t.me/BlackViperMod/205", match?.postUrl)
 
         // Russian display name matching English filename
-        val recRu = rec.copy(displayName = "Озон (мод)")
+        val recRu = rec.copy(displayName = "Озон")
         val termsRu = ru.evilraider.upreinst.net.TelegramChannelParser.buildQueryTerms(recRu)
         val matchRu = ru.evilraider.upreinst.net.TelegramChannelParser.findBestPost(html, channel, termsRu)
         assertEquals(205L, matchRu?.postId)
+
+        // Real BlackViperMod HTML with dot after `v` (v.19.41.0)
+        val realHtml = """
+            <div class="tgme_widget_message_wrap" data-post="BlackViperMod/220">
+                <div class="tgme_widget_message_text js-message_text" dir="auto">Модификация приложения OZON_v.19.27.0(arm-v7a/arm64-v8a)</div>
+            </div>
+            <div class="tgme_widget_message_wrap" data-post="BlackViperMod/225">
+                <div class="tgme_widget_message_text js-message_text" dir="auto">Модификация приложения OZON_v.19.41.0(arm-v7a/arm64-v8a)</div>
+            </div>
+        """.trimIndent()
+        val realMatch = ru.evilraider.upreinst.net.TelegramChannelParser.findBestPost(realHtml, "BlackViperMod", terms)
+        assertEquals(225L, realMatch?.postId)
+        assertEquals("19.41.0", realMatch?.version)
+    }
+
+    @Test
+    fun importanceRankOrdersErrorsFirstAndStoresLast() {
+        val err = AppRecord("1", "Err", lastError = "boom", sourceType = SourceType.GITHUB)
+        val unk = AppRecord("2", "Unk", sourceType = SourceType.UNKNOWN)
+        val miss = AppRecord("3", "Miss", sourceType = SourceType.GITHUB, installState = InstallState.NOT_INSTALLED)
+        val fork = AppRecord("4", "Fork", sourceType = SourceType.GITHUB, upstreamUpdateAvailable = true)
+        val auto = AppRecord("5", "Auto", sourceType = SourceType.GITHUB, hasAutoUpdateReady = true)
+        val normal = AppRecord("6", "Norm", sourceType = SourceType.GITHUB, installState = InstallState.INSTALLED)
+        val play = AppRecord("7", "Play", sourceType = SourceType.GOOGLE_PLAY, installState = InstallState.INSTALLED)
+        val rs = AppRecord("8", "RS", sourceType = SourceType.RUSTORE, installState = InstallState.INSTALLED)
+
+        assertTrue(err.importanceRank() < unk.importanceRank())
+        assertTrue(unk.importanceRank() < miss.importanceRank())
+        assertTrue(miss.importanceRank() < fork.importanceRank())
+        assertTrue(fork.importanceRank() < auto.importanceRank())
+        assertTrue(auto.importanceRank() < normal.importanceRank())
+        assertTrue(normal.importanceRank() < play.importanceRank())
+        assertEquals(play.importanceRank(), rs.importanceRank())
     }
 }

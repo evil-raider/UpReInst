@@ -30,7 +30,7 @@ class UpdateEngine(
         get() = File(context.cacheDir, "downloads").apply { mkdirs() }
 
     fun checkRecord(record: AppRecord): AppRecord {
-        if (record.updatePolicy == UpdatePolicy.FREEZE || record.entryType == EntryType.NOTE) {
+        if (record.updatePolicy == UpdatePolicy.FREEZE) {
             return record.copy(lastCheckedAtEpochMs = System.currentTimeMillis())
         }
         val now = System.currentTimeMillis()
@@ -39,16 +39,30 @@ class UpdateEngine(
         when (record.sourceType) {
             SourceType.GITHUB -> {
                 val repo = record.forkRepo.ifBlank {
-                    SourceClients.extractGitHubOwnerRepo(record.effectiveOpenUrl()).orEmpty()
+                    SourceClients.extractGitHubOwnerRepo(record.sourceUrl).orEmpty()
+                }.ifBlank {
+                    SourceClients.extractGitHubOwnerRepo(record.backupSourceUrl).orEmpty()
                 }
                 if (repo.isNotBlank()) {
-                    val relRes = SourceClients.fetchGitHubLatestRelease(
+                    var relRes = SourceClients.fetchGitHubLatestRelease(
                         ownerRepo = repo,
                         entryType = record.entryType,
                         assetRegex = record.assetRegex,
                         githubToken = settings.githubToken,
                         preferredAbi = settings.preferredAbi
                     )
+                    if (relRes.isFailure && record.backupSourceUrl.isNotBlank()) {
+                        val backupRepo = SourceClients.extractGitHubOwnerRepo(record.backupSourceUrl)
+                        if (!backupRepo.isNullOrBlank() && backupRepo != repo) {
+                            relRes = SourceClients.fetchGitHubLatestRelease(
+                                ownerRepo = backupRepo,
+                                entryType = record.entryType,
+                                assetRegex = record.assetRegex,
+                                githubToken = settings.githubToken,
+                                preferredAbi = settings.preferredAbi
+                            )
+                        }
+                    }
                     relRes.onSuccess { rel ->
                         val isNewer = record.installState != InstallState.INSTALLED ||
                             record.installedVersion.isBlank() ||
