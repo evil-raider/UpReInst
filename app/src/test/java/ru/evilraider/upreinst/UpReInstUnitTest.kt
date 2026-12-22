@@ -415,4 +415,28 @@ class UpReInstUnitTest {
         )
         assertEquals("App-foss.apk", pickedThird?.second)
     }
+
+    @Test
+    fun fullCycleCapabilityAndPolicyLabels() {
+        val play = AppRecord("1", "Play", sourceType = SourceType.GOOGLE_PLAY)
+        val unk = AppRecord("2", "Unk", sourceType = SourceType.UNKNOWN)
+        val frozen = AppRecord("3", "Frz", sourceType = SourceType.GITHUB, sourceUrl = "https://github.com/a/b", updatePolicy = UpdatePolicy.FREEZE)
+        val excluded = AppRecord("4", "Exc", sourceType = SourceType.GITHUB, sourceUrl = "https://github.com/a/b", updatePolicy = UpdatePolicy.EXCLUDED)
+        val ghEmpty = AppRecord("5", "GhEmpty", sourceType = SourceType.GITHUB)
+        val ghOk = AppRecord("6", "GhOk", sourceType = SourceType.GITHUB, sourceUrl = "https://github.com/evil-raider/UpReInst")
+        val pdaEmpty = AppRecord("7", "PdaEmpty", sourceType = SourceType.FOUR_PDA)
+        val pdaOk = AppRecord("8", "PdaOk", sourceType = SourceType.FOUR_PDA, sourceUrl = "https://4pda.to/forum/index.php?showtopic=877452")
+
+        assertTrue(ru.evilraider.upreinst.net.UpdateEngine.canRunFullCycleReason(play) != null)
+        assertTrue(ru.evilraider.upreinst.net.UpdateEngine.canRunFullCycleReason(unk) != null)
+        assertTrue(ru.evilraider.upreinst.net.UpdateEngine.canRunFullCycleReason(frozen) != null)
+        assertTrue(ru.evilraider.upreinst.net.UpdateEngine.canRunFullCycleReason(excluded) != null)
+        assertTrue(ru.evilraider.upreinst.net.UpdateEngine.canRunFullCycleReason(ghEmpty) != null)
+        assertEquals(null, ru.evilraider.upreinst.net.UpdateEngine.canRunFullCycleReason(ghOk))
+        assertTrue(ru.evilraider.upreinst.net.UpdateEngine.canRunFullCycleReason(pdaEmpty) != null)
+        assertEquals(null, ru.evilraider.upreinst.net.UpdateEngine.canRunFullCycleReason(pdaOk))
+
+        assertTrue(UpdatePolicy.AUTO.label.contains("Root"))
+        assertTrue(UpdatePolicy.EXCLUDED.label.contains("Исключ"))
+    }
 }

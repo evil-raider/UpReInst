@@ -128,8 +128,13 @@ class AppsAdapter(
 
             // Column 1: canonical Status badge (strictly matches sort order & line-1 prefix)
             val (btnText, bgColor, textColor) = when (status) {
-                EntryStatus.ERROR, EntryStatus.LLM_STALE -> Triple(
+                EntryStatus.ERROR -> Triple(
                     status.badgeText,
+                    ContextCompat.getColor(ctx, R.color.status_err_bg),
+                    ContextCompat.getColor(ctx, R.color.status_err_text)
+                )
+                EntryStatus.LLM_STALE -> Triple(
+                    "LLM",
                     ContextCompat.getColor(ctx, R.color.status_err_bg),
                     ContextCompat.getColor(ctx, R.color.status_err_text)
                 )
@@ -144,17 +149,17 @@ class AppsAdapter(
                     ContextCompat.getColor(ctx, R.color.status_err_text)
                 )
                 EntryStatus.LLM_UPDATE -> Triple(
-                    status.badgeText,
+                    "LLM",
                     ContextCompat.getColor(ctx, R.color.status_warn_bg),
                     ContextCompat.getColor(ctx, R.color.status_warn_text)
                 )
                 EntryStatus.AUTO_READY -> Triple(
-                    status.badgeText,
+                    if (rec.isLlm) "LLM" else status.badgeText,
                     ContextCompat.getColor(ctx, R.color.status_update_bg),
                     ContextCompat.getColor(ctx, R.color.status_update_text)
                 )
                 EntryStatus.MANUAL_REVIEW, EntryStatus.PLAY_NO_AUTO -> Triple(
-                    status.badgeText,
+                    if (rec.isLlm) "LLM" else status.badgeText,
                     ContextCompat.getColor(ctx, R.color.status_warn_bg),
                     ContextCompat.getColor(ctx, R.color.status_warn_text)
                 )
@@ -193,14 +198,24 @@ class AppsAdapter(
                 }
             )
 
-            // Column 3: Root-install (↓) when direct file is ready, else Check (↻) when source is checkable
+            // Column 3: Full cycle (check + download + Root install). Grayed & clickable with Toast if impossible.
+            val blockReason = UpdateEngine.canRunFullCycleReason(rec)
             val canInstallViaRoot = rec.hasAutoUpdateReady ||
                 (rec.latestAssetUrl.isNotBlank() && rec.sourceType.supportsAutoInstall)
-            val canCheck = UpdateEngine.needsNetworkCheck(rec)
+            b.btnQuickRun.isEnabled = true
             when {
+                blockReason != null -> {
+                    b.btnQuickRun.text = "↻"
+                    b.btnQuickRun.alpha = 0.35f
+                    b.btnQuickRun.backgroundTintList = ColorStateList.valueOf(
+                        ContextCompat.getColor(ctx, R.color.pill_neutral_bg)
+                    )
+                    b.btnQuickRun.setTextColor(
+                        ContextCompat.getColor(ctx, R.color.pill_neutral_text)
+                    )
+                }
                 canInstallViaRoot -> {
                     b.btnQuickRun.text = "↓"
-                    b.btnQuickRun.isEnabled = true
                     b.btnQuickRun.alpha = 1f
                     b.btnQuickRun.backgroundTintList = ColorStateList.valueOf(
                         ContextCompat.getColor(ctx, R.color.status_update_bg)
@@ -209,21 +224,9 @@ class AppsAdapter(
                         ContextCompat.getColor(ctx, R.color.status_update_text)
                     )
                 }
-                canCheck -> {
-                    b.btnQuickRun.text = "↻"
-                    b.btnQuickRun.isEnabled = true
-                    b.btnQuickRun.alpha = 1f
-                    b.btnQuickRun.backgroundTintList = ColorStateList.valueOf(
-                        ContextCompat.getColor(ctx, R.color.pill_neutral_bg)
-                    )
-                    b.btnQuickRun.setTextColor(
-                        ContextCompat.getColor(ctx, R.color.pill_neutral_text)
-                    )
-                }
                 else -> {
                     b.btnQuickRun.text = "↻"
-                    b.btnQuickRun.isEnabled = false
-                    b.btnQuickRun.alpha = 0.28f
+                    b.btnQuickRun.alpha = 1f
                     b.btnQuickRun.backgroundTintList = ColorStateList.valueOf(
                         ContextCompat.getColor(ctx, R.color.pill_neutral_bg)
                     )

@@ -238,38 +238,20 @@ class AppsFragment : Fragment() {
             }
     }
 
-    /** Column 3 (↓ / ↻): silent Root install when direct asset is ready, otherwise checks updates. */
+    /** Column 3 (↓ / ↻): runs full cycle (sync + check + download + Root install) or explains why it cannot run. */
     private fun handleQuickRunClick(app: UpReInstApp, rec: AppRecord) {
-        val canInstallViaRoot = rec.hasAutoUpdateReady ||
-            (rec.latestAssetUrl.isNotBlank() && rec.sourceType.supportsAutoInstall)
-        if (canInstallViaRoot) {
-            viewLifecycleOwner.lifecycleScope.launch {
-                toast("Root-установка: ${rec.displayName}…")
-                val res = withContext(Dispatchers.IO) {
-                    UpdateEngine(app, app.db, app.settings).installRecordViaRoot(rec)
-                }
-                res.onSuccess { toast("Установлено: ${it.displayName}") }
-                    .onFailure { toast("Ошибка: ${it.message}") }
-            }
+        val blockReason = UpdateEngine.canRunFullCycleReason(rec)
+        if (blockReason != null) {
+            toast(blockReason)
             return
         }
-        if (UpdateEngine.needsNetworkCheck(rec)) {
-            viewLifecycleOwner.lifecycleScope.launch {
-                toast("Проверяю: ${rec.displayName}…")
-                val checked = withContext(Dispatchers.IO) {
-                    UpdateEngine(app, app.db, app.settings).checkRecord(rec)
-                }
-                val msg = checked.lastError.ifBlank {
-                    checked.manualReason.ifBlank {
-                        if (checked.hasAutoUpdateReady) "Готово к установке: ${checked.latestVersion}"
-                        else "Актуально: ${checked.latestVersion.ifBlank { "ок" }}"
-                    }
-                }
-                toast(msg)
+        viewLifecycleOwner.lifecycleScope.launch {
+            toast("Проверяю и устанавливаю: ${rec.displayName}…")
+            val result = withContext(Dispatchers.IO) {
+                UpdateEngine(app, app.db, app.settings).runFullCycleForRecord(rec)
             }
-            return
+            toast("${rec.displayName}: ${result.message}")
         }
-        RecordEditorSheet.newInstance(rec.id).show(parentFragmentManager, "edit")
     }
 
     private fun checkRootAsync() {

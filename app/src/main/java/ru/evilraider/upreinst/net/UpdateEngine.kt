@@ -23,6 +23,13 @@ data class AutoUpdateCycleResult(
     val failed: List<Pair<String, String>>
 )
 
+data class FullCycleResult(
+    val record: AppRecord,
+    val success: Boolean,
+    val installed: Boolean,
+    val message: String
+)
+
 class UpdateEngine(
     private val context: Context,
     private val db: AppDatabase,
@@ -340,6 +347,114 @@ class UpdateEngine(
                 SourceType.UNKNOWN -> false
             }
         }
+
+        fun canRunFullCycleReason(record: AppRecord): String? {
+            if (record.isExcluded) return "Запись исключена из обновлений"
+            if (record.updatePolicy == UpdatePolicy.FREEZE) return "Обновления заморожены (смени политику)"
+            if (record.customRule?.enabled == true && record.customRule.hasHtmlSelectors()) {
+                return if (record.effectiveOpenUrl().isBlank()) {
+                    "Укажи ссылку источника для правила поиска"
+                } else null
+            }
+            return when (record.sourceType) {
+                SourceType.GITHUB -> {
+                    if (record.forkRepo.isBlank() &&
+                        SourceClients.parseGitHubRepo(record.effectiveOpenUrl()) == null &&
+                        record.upstreamRepo.isBlank()
+                    ) "Укажи GitHub-репозиторий в ссылке" else null
+                }
+                SourceType.FOUR_PDA -> {
+                    if (record.effectiveOpenUrl().isBlank()) "Укажи ссылку на тему 4PDA" else null
+                }
+                SourceType.TELEGRAM -> {
+                    if (record.effectiveOpenUrl().isBlank()) "Укажи ссылку на Telegram-канал" else null
+                }
+                SourceType.KERNELSU_REPO -> {
+                    if (record.effectiveOpenUrl().isBlank() && record.packageOrModuleId.isBlank()) {
+                        "Укажи ID модуля или ссылку KernelSU"
+                    } else null
+                }
+                SourceType.DIRECT_APK -> {
+                    if (record.effectiveOpenUrl().isBlank()) "Укажи прямую ссылку на APK/ZIP" else null
+                }
+                SourceType.RUSTORE -> {
+                    if (record.effectiveOpenUrl().isBlank() && record.packageOrModuleId.isBlank()) {
+                        "Укажи пакет или ссылку RuStore"
+                    } else null
+                }
+                SourceType.GOOGLE_PLAY -> "Google Play нельзя проверить и установить через Root — открой в Play Маркет"
+                SourceType.CUSTOM_URL -> "Для произвольной ссылки нужно правило поиска HTML"
+                SourceType.UNKNOWN -> "Источник не указан — выбери источник в карточке"
+            }
+        }
+    }
+
+    /**
+     * Runs the most complete single-item cycle currently possible:
+     * 1) Validates source/policy capability
+     * 2) Refreshes local installed state/version from PackageManager / KernelSU
+     * 3) Checks source & upstream versions online
+     * 4) Downloads and installs via Root if auto-installable and newer/missing
+     */
+    fun runFullCycleForRecord(record: AppRecord): FullCycleResult {
+        val reason = canRunFullCycleReason(record)
+        if (reason != null) {
+            return FullCycleResult(record, success = false, installed = false, message = reason)
+        }
+        val synced = DeviceSyncManager(context, db).refreshSingleRecord(record)
+        val checked = checkRecord(synced, persist = true)
+        if (checked.lastError.isNotBlank()) {
+            return FullCycleResult(checked, success = false, installed = false, message = checked.lastError)
+        }
+
+        val canAutoInstall = checked.sourceType.supportsAutoInstall
+        val hasFile = checked.latestAssetUrl.isNotBlank() ||
+            (checked.sourceType == SourceType.DIRECT_APK && checked.effectiveOpenUrl().isNotBlank())
+        val needsInstall = checked.installState != InstallState.INSTALLED ||
+            checked.installedVersion.isBlank() ||
+            (checked.latestVersion.isNotBlank() &&
+                VersionComparator.isNewer(checked.latestVersion, checked.installedVersion))
+
+        if (canAutoInstall && hasFile && needsInstall) {
+            val res = installRecordViaRoot(checked)
+            return if (res.isSuccess) {
+                val installedRec = DeviceSyncManager(context, db).refreshSingleRecord(res.getOrThrow())
+                val ver = installedRec.installedVersion.ifBlank { installedRec.latestVersion }
+                FullCycleResult(
+                    record = installedRec,
+                    success = true,
+                    installed = true,
+                    message = if (ver.isNotBlank()) "Установлено: $ver" else "Установлено через Root"
+                )
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "Ошибка установки через Root"
+                FullCycleResult(db.getRecord(checked.id) ?: checked, success = false, installed = false, message = err)
+            }
+        }
+
+        if (needsInstall && !hasFile) {
+            val msg = when {
+                checked.upstreamUpdateAvailable && checked.upstreamVersion.isNotBlank() ->
+                    "Есть апстрим ${checked.upstreamVersion}, файл не найден"
+                checked.latestVersion.isNotBlank() ->
+                    "Найдено ${checked.latestVersion}, но нет прямой ссылки на файл"
+                else ->
+                    "Обновления не найдены (источник требует ручной проверки)"
+            }
+            return FullCycleResult(checked, success = true, installed = false, message = msg)
+        }
+
+        if (checked.upstreamUpdateAvailable && checked.upstreamVersion.isNotBlank()) {
+            return FullCycleResult(
+                checked,
+                success = true,
+                installed = false,
+                message = "Апстрим ${checked.upstreamVersion} новее (${checked.installedVersion.ifBlank { "?" }})"
+            )
+        }
+
+        val ver = checked.installedVersion.ifBlank { checked.latestVersion }.ifBlank { "актуальная" }
+        return FullCycleResult(checked, success = true, installed = false, message = "Уже актуально ($ver)")
     }
 
     /**

@@ -38,10 +38,10 @@ enum class SourceType(
 }
 
 enum class UpdatePolicy(val label: String) {
-    AUTO("Автообновление"),
-    MANUAL("Только вручную"),
-    FREEZE("Заморозить версию"),
-    EXCLUDED("Исключено");
+    AUTO("Авто (тихо через Root)"),
+    MANUAL("Вручную (только проверять)"),
+    FREEZE("Заморозить (не обновлять)"),
+    EXCLUDED("Исключено (скрыть отовсюду)");
 
     companion object {
         fun fromName(value: String?): UpdatePolicy =

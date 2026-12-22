@@ -340,6 +340,80 @@ class DeviceSyncManager(
         AppLog.log("PkgEvent", "Marked NOT_INSTALLED: $pkg")
     }
 
+    fun refreshSingleRecord(record: AppRecord): AppRecord {
+        val targetId = record.packageOrModuleId.trim()
+        if (targetId.isBlank()) return record
+
+        val updated = if (record.entryType == EntryType.KERNELSU_MODULE) {
+            val modRes = RootShell.listKernelSuModules()
+            if (modRes.isSuccess) {
+                val mod = modRes.getOrThrow().firstOrNull { it.id.equals(targetId, ignoreCase = true) }
+                if (mod != null) {
+                    record.copy(
+                        displayName = record.displayName.ifBlank { mod.name.ifBlank { mod.id } },
+                        installedVersion = mod.version,
+                        installedVersionCode = mod.versionCode.toLongOrNull() ?: 0L,
+                        installState = InstallState.INSTALLED,
+                        manualReason = if (record.manualReason == "Не установлено") "" else record.manualReason
+                    )
+                } else {
+                    record.copy(
+                        installState = InstallState.NOT_INSTALLED,
+                        hasAutoUpdateReady = false,
+                        needsManualReview = !record.isExcluded,
+                        manualReason = if (record.isExcluded) "" else "Не установлено"
+                    )
+                }
+            } else {
+                record
+            }
+        } else {
+            val pm = context.packageManager
+            val info = runCatching { pm.getPackageInfo(targetId, 0) }.getOrNull()
+            if (info != null) {
+                val label = info.applicationInfo?.loadLabel(pm)?.toString()?.trim().orEmpty().ifBlank { targetId }
+                val verName = info.versionName.orEmpty()
+                val verCode = getVersionCode(info)
+                val detected = detectInstallerSource(pm, targetId)
+                val upgradedSource = if (record.sourceType == SourceType.UNKNOWN &&
+                    detected != SourceType.UNKNOWN
+                ) detected else record.sourceType
+                val upgradedUrl = if (record.sourceUrl.isBlank() &&
+                    (upgradedSource == SourceType.GOOGLE_PLAY || upgradedSource == SourceType.RUSTORE)
+                ) {
+                    buildStoreUrl(upgradedSource, targetId)
+                } else record.sourceUrl
+                val nextPlayAutoOff = if (upgradedSource == SourceType.GOOGLE_PLAY) {
+                    RootShell.readPlayAutoUpdateMap().getOrNull()?.get(targetId) ?: record.playAutoUpdateDisabled
+                } else {
+                    false
+                }
+                record.copy(
+                    displayName = record.displayName.ifBlank { label },
+                    installedVersion = verName,
+                    installedVersionCode = verCode,
+                    installState = InstallState.INSTALLED,
+                    sourceType = upgradedSource,
+                    sourceUrl = upgradedUrl,
+                    playAutoUpdateDisabled = nextPlayAutoOff,
+                    manualReason = if (record.manualReason == "Не установлено") "" else record.manualReason
+                )
+            } else {
+                record.copy(
+                    installState = InstallState.NOT_INSTALLED,
+                    hasAutoUpdateReady = false,
+                    needsManualReview = !record.isExcluded,
+                    manualReason = if (record.isExcluded) "" else "Не установлено"
+                )
+            }
+        }
+
+        if (updated != record) {
+            db.upsert(updated)
+        }
+        return updated
+    }
+
     private fun getInstalledUserApps(pm: PackageManager): List<PackageInfo> {
         val all = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0))
