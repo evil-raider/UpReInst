@@ -437,6 +437,51 @@ class UpReInstUnitTest {
         assertEquals(null, ru.evilraider.upreinst.net.UpdateEngine.canRunFullCycleReason(pdaOk))
 
         assertTrue(UpdatePolicy.AUTO.label.contains("Root"))
+        assertTrue(UpdatePolicy.FREEZE.label.contains("Мороз"))
         assertTrue(UpdatePolicy.EXCLUDED.label.contains("Исключ"))
+    }
+
+    @Test
+    fun threeAxisSeparationAndLabels() {
+        val now = 1_800_000_000_000L
+        assertEquals("KSU", SourceType.KERNELSU_REPO.shortCode)
+        assertEquals("OK", ru.evilraider.upreinst.data.EntryStatus.OK.badgeText)
+        assertEquals("Удалён!", ru.evilraider.upreinst.data.EntryStatus.NOT_INSTALLED.badgeText)
+        assertEquals("Сбой!", ru.evilraider.upreinst.data.EntryStatus.ERROR.badgeText)
+        assertEquals("Настрой!", ru.evilraider.upreinst.data.EntryStatus.NO_SOURCE.badgeText)
+        assertEquals("Проверь!", ru.evilraider.upreinst.data.EntryStatus.MANUAL_REVIEW.badgeText)
+
+        val llmFork = AppRecord(
+            "l1", "Gallery", sourceType = SourceType.GITHUB, isLlmFork = true,
+            updatePolicy = UpdatePolicy.AUTO, installState = InstallState.INSTALLED,
+            hasAutoUpdateReady = true, lastReleaseEpochMs = now
+        )
+        assertEquals("Обнова!", llmFork.resolveStatus(now, 30).badgeText)
+        assertEquals("Авто", llmFork.modeShortLabel())
+        assertEquals("LLM", llmFork.sourceShortLabel())
+
+        val gpAuto = AppRecord("gp1", "Maps", sourceType = SourceType.GOOGLE_PLAY, installState = InstallState.INSTALLED, playAutoUpdateDisabled = false)
+        assertEquals("OK", gpAuto.resolveStatus(now, 30).badgeText)
+        assertEquals("Авто", gpAuto.modeShortLabel())
+        assertEquals("GP", gpAuto.sourceShortLabel())
+
+        val gpManual = gpAuto.copy(playAutoUpdateDisabled = true)
+        assertEquals("Проверь!", gpManual.resolveStatus(now, 30).badgeText)
+        assertEquals("Руч.", gpManual.modeShortLabel())
+        assertEquals("GP", gpManual.sourceShortLabel())
+
+        val frozen = AppRecord("f1", "MirPay", sourceType = SourceType.RUSTORE, updatePolicy = UpdatePolicy.FREEZE, installState = InstallState.INSTALLED)
+        assertEquals(ru.evilraider.upreinst.data.EntryStatus.FROZEN, frozen.resolveStatus(now, 30))
+        assertEquals("—", frozen.resolveStatus(now, 30).badgeText)
+        assertEquals("Мороз", frozen.modeShortLabel())
+        assertEquals("RS", frozen.sourceShortLabel())
+
+        val excl = AppRecord("e1", "Excl", sourceType = SourceType.GOOGLE_PLAY, updatePolicy = UpdatePolicy.EXCLUDED)
+        assertEquals("—", excl.resolveStatus(now, 30).badgeText)
+        assertEquals("Искл.", excl.modeShortLabel())
+        assertEquals("GP", excl.sourceShortLabel())
+
+        val err = AppRecord("er1", "Broken", sourceType = SourceType.GITHUB, lastError = "Very long network timeout error details")
+        assertTrue(err.statusDetailsText(now, 30).contains("Very long network timeout error details"))
     }
 }

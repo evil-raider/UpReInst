@@ -5,7 +5,9 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import androidx.core.widget.addTextChangedListener
 import androidx.fragment.app.Fragment
@@ -61,9 +63,7 @@ class AppsFragment : Fragment() {
             onRowClick = { rec ->
                 RecordEditorSheet.newInstance(rec.id).show(parentFragmentManager, "edit")
             },
-            onStatusClick = { rec ->
-                RecordEditorSheet.newInstance(rec.id).show(parentFragmentManager, "edit")
-            },
+            onStatusClick = { rec -> handleStatusClick(app, rec) },
             onOpenClick = { rec -> handleOpenClick(rec) },
             onQuickRunClick = { rec -> handleQuickRunClick(app, rec) }
         )
@@ -224,7 +224,23 @@ class AppsFragment : Fragment() {
         }
     }
 
-    /** Column 2 (↗): opens upstream releases on fork update, otherwise the app's source link. */
+    /** Column 1 (Status): shows full untruncated selectable details dialog with quick jump to card. */
+    private fun handleStatusClick(app: UpReInstApp, rec: AppRecord) {
+        val nowMs = System.currentTimeMillis()
+        val staleDays = app.settings.effectiveLlmStaleDays(rec)
+        val details = rec.statusDetailsText(nowMs, staleDays)
+        val dialog = AlertDialog.Builder(requireContext())
+            .setTitle(rec.displayName)
+            .setMessage(details)
+            .setPositiveButton("Карточка") { _, _ ->
+                RecordEditorSheet.newInstance(rec.id).show(parentFragmentManager, "edit")
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
+        dialog.findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
+    }
+
+    /** Column 2 (Реж/Ист): opens upstream releases on fork update, otherwise the app's source link. */
     private fun handleOpenClick(rec: AppRecord) {
         if (rec.upstreamUpdateAvailable && rec.upstreamCompareUrl().isNotBlank()) {
             LinkLauncher.openUrl(requireContext(), rec.upstreamCompareUrl())

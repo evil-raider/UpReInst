@@ -26,7 +26,7 @@ enum class SourceType(
     GITHUB("GH", "GitHub", true, 0xFF334155.toInt()),
     FOUR_PDA("4P", "4PDA", true, 0xFF0067B8.toInt()),
     TELEGRAM("TG", "Telegram", false, 0xFF229ED9.toInt()),
-    KERNELSU_REPO("KS", "KernelSU Repo", true, 0xFF7C3AED.toInt()),
+    KERNELSU_REPO("KSU", "KernelSU Repo", true, 0xFF7C3AED.toInt()),
     DIRECT_APK("DL", "Прямой APK", true, 0xFF0D9488.toInt()),
     CUSTOM_URL("WEB", "Сайт / ссылка", false, 0xFF64748B.toInt()),
     UNKNOWN("?", "Неизвестно", false, 0xFFD97706.toInt());
@@ -40,7 +40,7 @@ enum class SourceType(
 enum class UpdatePolicy(val label: String) {
     AUTO("Авто (тихо через Root)"),
     MANUAL("Вручную (только проверять)"),
-    FREEZE("Заморозить (не обновлять)"),
+    FREEZE("Мороз (не обновлять)"),
     EXCLUDED("Исключено (скрыть отовсюду)");
 
     companion object {
@@ -65,17 +65,18 @@ enum class EntryStatus(
     val prefix: String,
     val badgeText: String
 ) {
-    ERROR(0, "⚠ ", "Сбой"),
-    LLM_STALE(1, "⚠ ", "LLM"),
-    NO_SOURCE(2, "", "?"),
-    NOT_INSTALLED(3, "× ", "Не уст."),
-    LLM_UPDATE(4, "↻ ", "LLM"),
-    AUTO_READY(5, "↑ ", "Авто"),
-    MANUAL_REVIEW(6, "• ", "Руч."),
-    PLAY_NO_AUTO(7, "", "GP!"),
-    OK(8, "", ""),
-    STORE(9, "", ""),
-    EXCLUDED(10, "", "Исключ.")
+    ERROR(0, "⚠ ", "Сбой!"),
+    LLM_STALE(1, "⚠ ", "Устарел!"),
+    NO_SOURCE(2, "", "Настрой!"),
+    NOT_INSTALLED(3, "× ", "Удалён!"),
+    LLM_UPDATE(4, "↻ ", "Апстрим!"),
+    AUTO_READY(5, "↑ ", "Обнова!"),
+    MANUAL_REVIEW(6, "• ", "Проверь!"),
+    PLAY_NO_AUTO(7, "", "Проверь!"),
+    OK(8, "", "OK"),
+    STORE(9, "", "OK"),
+    FROZEN(10, "", "—"),
+    EXCLUDED(11, "", "—")
 }
 
 data class AppRecord(
@@ -207,6 +208,7 @@ data class AppRecord(
         llmStaleDays: Int = 0
     ): EntryStatus = when {
         isExcluded -> EntryStatus.EXCLUDED
+        updatePolicy == UpdatePolicy.FREEZE -> EntryStatus.FROZEN
         lastError.isNotBlank() -> EntryStatus.ERROR
         isLlmStale(nowMs, llmStaleDays) -> EntryStatus.LLM_STALE
         sourceType == SourceType.UNKNOWN -> EntryStatus.NO_SOURCE
@@ -214,10 +216,58 @@ data class AppRecord(
         upstreamUpdateAvailable -> EntryStatus.LLM_UPDATE
         hasAutoUpdateReady -> EntryStatus.AUTO_READY
         needsManualReview && shouldAppearInManualQueue() -> EntryStatus.MANUAL_REVIEW
-        isPlayAutoUpdateOff && updatePolicy != UpdatePolicy.FREEZE -> EntryStatus.PLAY_NO_AUTO
+        isPlayAutoUpdateOff -> EntryStatus.PLAY_NO_AUTO
         sourceType == SourceType.GOOGLE_PLAY || sourceType == SourceType.RUSTORE -> EntryStatus.STORE
         else -> EntryStatus.OK
     }
+
+    /** Axis 2 (Mode): how the app should be updated. */
+    fun modeShortLabel(): String = when {
+        isExcluded -> "Искл."
+        updatePolicy == UpdatePolicy.FREEZE -> "Мороз"
+        sourceType == SourceType.GOOGLE_PLAY -> if (playAutoUpdateDisabled) "Руч." else "Авто"
+        updatePolicy == UpdatePolicy.AUTO && sourceType.supportsAutoInstall -> "Авто"
+        else -> "Руч."
+    }
+
+    /** Axis 3 (Source): where the build originates. */
+    fun sourceShortLabel(): String = if (isLlm) "LLM" else sourceType.shortCode
+
+    /** Full untruncated status explanation for the details dialog. */
+    fun statusDetailsText(
+        nowMs: Long = System.currentTimeMillis(),
+        llmStaleDays: Int = 0
+    ): String = buildString {
+        val st = resolveStatus(nowMs, llmStaleDays)
+        appendLine("Статус: ${st.badgeText}")
+        appendLine("Режим: ${modeShortLabel()} (${updatePolicy.label})")
+        appendLine("Источник: ${sourceShortLabel()} (${sourceType.label})")
+        appendLine("Состояние на устройстве: ${installState.label}")
+        if (installedVersion.isNotBlank()) appendLine("Установлено: $installedVersion")
+        if (latestVersion.isNotBlank()) appendLine("Последняя в источнике: $latestVersion")
+        if (latestUpstreamVersion.isNotBlank()) appendLine("Апстрим: $latestUpstreamVersion")
+        if (isLlm) {
+            appendLine("LLM без обновлений: ${llmDaysSinceUpdate(nowMs)} дн.")
+        }
+        if (isPlayAutoUpdateOff) {
+            appendLine("Google Play: автообновление выключено.")
+        }
+        if (manualReason.isNotBlank()) {
+            appendLine()
+            appendLine("Причина / действие:")
+            appendLine(manualReason)
+        }
+        if (lastError.isNotBlank()) {
+            appendLine()
+            appendLine("Ошибка:")
+            appendLine(lastError)
+        }
+        if (note.isNotBlank()) {
+            appendLine()
+            appendLine("Заметка:")
+            appendLine(note)
+        }
+    }.trim()
 
     fun importanceRank(
         nowMs: Long = System.currentTimeMillis(),

@@ -54,8 +54,8 @@
     <com.google.android.material.button.MaterialButton
         android:id="@+id/btnAction"
         style="@style/Widget.Material3.Button.TonalButton"
-        android:layout_width="48dp"
-        android:layout_height="28dp"
+        android:layout_width="56dp"
+        android:layout_height="34dp"
         android:insetLeft="0dp"
         android:insetTop="0dp"
         android:insetRight="0dp"
@@ -65,36 +65,42 @@
         android:minHeight="0dp"
         android:paddingHorizontal="2dp"
         android:paddingVertical="0dp"
-        android:textSize="10sp"
-        app:cornerRadius="4dp" />
+        android:textSize="9.5sp"
+        android:textStyle="bold"
+        app:cornerRadius="5dp" />
 
     <com.google.android.material.button.MaterialButton
-        android:id="@+id/btnOpenLink"
+        android:id="@+id/btnModeSource"
         style="@style/Widget.Material3.Button.TonalButton"
-        android:layout_width="30dp"
-        android:layout_height="28dp"
+        android:layout_width="46dp"
+        android:layout_height="34dp"
         android:layout_marginStart="3dp"
-        android:contentDescription="Открыть ссылку"
+        android:contentDescription="Режим и источник (нажми, чтобы открыть ссылку)"
+        android:gravity="center"
+        android:includeFontPadding="false"
         android:insetLeft="0dp"
         android:insetTop="0dp"
         android:insetRight="0dp"
         android:insetBottom="0dp"
-        android:maxLines="1"
+        android:lineSpacingMultiplier="0.95"
+        android:maxLines="2"
         android:minWidth="0dp"
         android:minHeight="0dp"
-        android:paddingHorizontal="0dp"
+        android:paddingHorizontal="2dp"
         android:paddingVertical="0dp"
-        android:text="↗"
-        android:textSize="12sp"
-        app:cornerRadius="4dp" />
+        android:singleLine="false"
+        android:textAllCaps="false"
+        android:textSize="9sp"
+        app:cornerRadius="5dp" />
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/btnQuickRun"
         style="@style/Widget.Material3.Button.TonalButton"
-        android:layout_width="30dp"
-        android:layout_height="28dp"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
         android:layout_marginStart="3dp"
-        android:contentDescription="Установить или проверить"
+        android:contentDescription="Проверить и установить"
+        android:includeFontPadding="false"
         android:insetLeft="0dp"
         android:insetTop="0dp"
         android:insetRight="0dp"
@@ -104,8 +110,9 @@
         android:minHeight="0dp"
         android:paddingHorizontal="0dp"
         android:paddingVertical="0dp"
-        android:text="↻"
-        android:textSize="12sp"
-        app:cornerRadius="4dp" />
+        android:text="↓"
+        android:textSize="19sp"
+        android:textStyle="bold"
+        app:cornerRadius="5dp" />
 
 </LinearLayout>

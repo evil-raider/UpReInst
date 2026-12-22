@@ -2,7 +2,12 @@ package ru.evilraider.upreinst.ui
 
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -14,7 +19,6 @@ import ru.evilraider.upreinst.R
 import ru.evilraider.upreinst.data.AppRecord
 import ru.evilraider.upreinst.data.EntryStatus
 import ru.evilraider.upreinst.data.EntryType
-import ru.evilraider.upreinst.data.SourceType
 import ru.evilraider.upreinst.data.UpdatePolicy
 import ru.evilraider.upreinst.databinding.ItemAppRowBinding
 import ru.evilraider.upreinst.net.UpdateEngine
@@ -126,119 +130,96 @@ class AppsAdapter(
             }
             b.appIcon.alpha = if (rec.isExcluded) 0.5f else 1f
 
-            // Column 1: canonical Status badge (strictly matches sort order & line-1 prefix)
+            // Column 1: pure Status (no source/policy mixed in) — strictly matches sort order
             val (btnText, bgColor, textColor) = when (status) {
-                EntryStatus.ERROR -> Triple(
+                EntryStatus.ERROR, EntryStatus.LLM_STALE, EntryStatus.NOT_INSTALLED -> Triple(
                     status.badgeText,
                     ContextCompat.getColor(ctx, R.color.status_err_bg),
                     ContextCompat.getColor(ctx, R.color.status_err_text)
                 )
-                EntryStatus.LLM_STALE -> Triple(
-                    "LLM",
-                    ContextCompat.getColor(ctx, R.color.status_err_bg),
-                    ContextCompat.getColor(ctx, R.color.status_err_text)
-                )
-                EntryStatus.NO_SOURCE -> Triple(
+                EntryStatus.NO_SOURCE, EntryStatus.LLM_UPDATE, EntryStatus.MANUAL_REVIEW, EntryStatus.PLAY_NO_AUTO -> Triple(
                     status.badgeText,
-                    ContextCompat.getColor(ctx, R.color.status_warn_bg),
-                    ContextCompat.getColor(ctx, R.color.status_warn_text)
-                )
-                EntryStatus.NOT_INSTALLED -> Triple(
-                    status.badgeText,
-                    ContextCompat.getColor(ctx, R.color.status_err_bg),
-                    ContextCompat.getColor(ctx, R.color.status_err_text)
-                )
-                EntryStatus.LLM_UPDATE -> Triple(
-                    "LLM",
                     ContextCompat.getColor(ctx, R.color.status_warn_bg),
                     ContextCompat.getColor(ctx, R.color.status_warn_text)
                 )
                 EntryStatus.AUTO_READY -> Triple(
-                    if (rec.isLlm) "LLM" else status.badgeText,
+                    status.badgeText,
                     ContextCompat.getColor(ctx, R.color.status_update_bg),
                     ContextCompat.getColor(ctx, R.color.status_update_text)
                 )
-                EntryStatus.MANUAL_REVIEW, EntryStatus.PLAY_NO_AUTO -> Triple(
-                    if (rec.isLlm) "LLM" else status.badgeText,
-                    ContextCompat.getColor(ctx, R.color.status_warn_bg),
-                    ContextCompat.getColor(ctx, R.color.status_warn_text)
+                EntryStatus.OK, EntryStatus.STORE -> Triple(
+                    status.badgeText,
+                    ContextCompat.getColor(ctx, R.color.status_ok_bg),
+                    ContextCompat.getColor(ctx, R.color.status_ok_text)
                 )
-                EntryStatus.EXCLUDED -> Triple(
+                EntryStatus.FROZEN, EntryStatus.EXCLUDED -> Triple(
                     status.badgeText,
                     ContextCompat.getColor(ctx, R.color.pill_neutral_bg),
                     ContextCompat.getColor(ctx, R.color.pill_neutral_text)
                 )
-                EntryStatus.OK, EntryStatus.STORE -> if (rec.isLlm) {
-                    Triple("LLM", 0x220D9488, 0xFF0F766E.toInt())
-                } else {
-                    Triple(
-                        rec.sourceType.shortCode,
-                        ContextCompat.getColor(ctx, R.color.pill_neutral_bg),
-                        rec.sourceType.colorHex
-                    )
-                }
             }
             b.btnAction.text = btnText
             b.btnAction.backgroundTintList = ColorStateList.valueOf(bgColor)
             b.btnAction.setTextColor(textColor)
 
-            // Column 2: Open link (source URL / store / TG post / upstream on fork update)
+            // Column 2: 2-line Mode / Source button (tap opens source / upstream link)
+            val modeText = rec.modeShortLabel()
+            val srcText = rec.sourceShortLabel()
+            val srcColor = if (rec.isLlm) 0xFF0F766E.toInt() else rec.sourceType.colorHex
+            val combined = "$modeText\n$srcText"
+            val spannable = SpannableString(combined).apply {
+                setSpan(StyleSpan(Typeface.BOLD), 0, modeText.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(
+                    ForegroundColorSpan(ContextCompat.getColor(ctx, R.color.pill_neutral_text)),
+                    0, modeText.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                setSpan(
+                    ForegroundColorSpan(srcColor),
+                    modeText.length + 1, combined.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                setSpan(
+                    StyleSpan(Typeface.BOLD),
+                    modeText.length + 1, combined.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
             val hasOpenUrl = rec.effectiveOpenUrl().isNotBlank() ||
                 (rec.upstreamUpdateAvailable && rec.upstreamCompareUrl().isNotBlank())
-            b.btnOpenLink.isEnabled = hasOpenUrl
-            b.btnOpenLink.alpha = if (hasOpenUrl) 1f else 0.3f
-            b.btnOpenLink.backgroundTintList = ColorStateList.valueOf(
-                ContextCompat.getColor(ctx, R.color.pill_neutral_bg)
-            )
-            b.btnOpenLink.setTextColor(
+            b.btnModeSource.text = spannable
+            b.btnModeSource.isEnabled = true
+            b.btnModeSource.alpha = if (hasOpenUrl) 1f else 0.6f
+            b.btnModeSource.backgroundTintList = ColorStateList.valueOf(
                 if (rec.upstreamUpdateAvailable && rec.upstreamCompareUrl().isNotBlank()) {
-                    ContextCompat.getColor(ctx, R.color.status_warn_text)
+                    ContextCompat.getColor(ctx, R.color.status_warn_bg)
                 } else {
-                    ContextCompat.getColor(ctx, R.color.pill_neutral_text)
+                    ContextCompat.getColor(ctx, R.color.pill_neutral_bg)
                 }
             )
 
-            // Column 3: Full cycle (check + download + Root install). Grayed & clickable with Toast if impossible.
+            // Column 3: Full-cycle arrow (↓) — bright blue if runnable, gray (clickable with Toast) if blocked
             val blockReason = UpdateEngine.canRunFullCycleReason(rec)
-            val canInstallViaRoot = rec.hasAutoUpdateReady ||
-                (rec.latestAssetUrl.isNotBlank() && rec.sourceType.supportsAutoInstall)
+            b.btnQuickRun.text = "↓"
             b.btnQuickRun.isEnabled = true
-            when {
-                blockReason != null -> {
-                    b.btnQuickRun.text = "↻"
-                    b.btnQuickRun.alpha = 0.35f
-                    b.btnQuickRun.backgroundTintList = ColorStateList.valueOf(
-                        ContextCompat.getColor(ctx, R.color.pill_neutral_bg)
-                    )
-                    b.btnQuickRun.setTextColor(
-                        ContextCompat.getColor(ctx, R.color.pill_neutral_text)
-                    )
-                }
-                canInstallViaRoot -> {
-                    b.btnQuickRun.text = "↓"
-                    b.btnQuickRun.alpha = 1f
-                    b.btnQuickRun.backgroundTintList = ColorStateList.valueOf(
-                        ContextCompat.getColor(ctx, R.color.status_update_bg)
-                    )
-                    b.btnQuickRun.setTextColor(
-                        ContextCompat.getColor(ctx, R.color.status_update_text)
-                    )
-                }
-                else -> {
-                    b.btnQuickRun.text = "↻"
-                    b.btnQuickRun.alpha = 1f
-                    b.btnQuickRun.backgroundTintList = ColorStateList.valueOf(
-                        ContextCompat.getColor(ctx, R.color.pill_neutral_bg)
-                    )
-                    b.btnQuickRun.setTextColor(
-                        ContextCompat.getColor(ctx, R.color.pill_neutral_text)
-                    )
-                }
+            if (blockReason != null) {
+                b.btnQuickRun.alpha = 0.45f
+                b.btnQuickRun.backgroundTintList = ColorStateList.valueOf(
+                    ContextCompat.getColor(ctx, R.color.pill_neutral_bg)
+                )
+                b.btnQuickRun.setTextColor(
+                    ContextCompat.getColor(ctx, R.color.pill_neutral_text)
+                )
+            } else {
+                b.btnQuickRun.alpha = 1f
+                b.btnQuickRun.backgroundTintList = ColorStateList.valueOf(
+                    ContextCompat.getColor(ctx, R.color.status_update_bg)
+                )
+                b.btnQuickRun.setTextColor(
+                    ContextCompat.getColor(ctx, R.color.status_update_text)
+                )
             }
 
             b.root.setOnClickListener { onRowClick(rec) }
             b.btnAction.setOnClickListener { onStatusClick(rec) }
-            b.btnOpenLink.setOnClickListener { onOpenClick(rec) }
+            b.btnModeSource.setOnClickListener { onOpenClick(rec) }
             b.btnQuickRun.setOnClickListener { onQuickRunClick(rec) }
         }
     }
