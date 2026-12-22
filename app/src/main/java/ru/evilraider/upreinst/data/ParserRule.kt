@@ -133,34 +133,40 @@ object RuleEngine {
         if (html.isBlank()) return RuleParseResult(null, null, null, "Пустой HTML")
 
         val keyword = rule.scopeKeyword.ifBlank { rule.fourPdaKeyword }
-        val scope = if (keyword.isNotBlank()) {
+        val afterScope: String
+        val fullScope: String
+        if (keyword.isNotBlank()) {
             val idx = html.indexOf(keyword, ignoreCase = true)
             if (idx < 0) return RuleParseResult(null, null, null, "Ключ «$keyword» не найден")
             val start = (idx - rule.scopeBeforeChars).coerceAtLeast(0)
             val end = (idx + rule.scopeAfterChars).coerceAtMost(html.length)
-            html.substring(start, end)
+            afterScope = html.substring(idx, end)
+            fullScope = html.substring(start, end)
         } else {
-            html.take(200_000)
+            afterScope = html.take(200_000)
+            fullScope = afterScope
         }
 
         val dlUrl = if (rule.downloadUrlRegex.isNotBlank()) {
             val rx = runCatching { Regex(rule.downloadUrlRegex, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)) }
                 .getOrElse { return RuleParseResult(null, null, null, "Некорректный downloadUrlRegex: ${it.message}") }
-            extractFirstMatch(rx, scope)?.let { normalizeUrl(it, baseUrl) }
+            (extractFirstMatch(rx, afterScope) ?: extractFirstMatch(rx, fullScope))
+                ?.let { normalizeUrl(it, baseUrl) }
         } else null
 
         val postUrl = if (rule.postUrlRegex.isNotBlank()) {
             val rx = runCatching { Regex(rule.postUrlRegex, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)) }
                 .getOrElse { return RuleParseResult(null, null, null, "Некорректный postUrlRegex: ${it.message}") }
-            extractFirstMatch(rx, scope)?.let { normalizeUrl(it, baseUrl) }
+            (extractFirstMatch(rx, afterScope) ?: extractFirstMatch(rx, fullScope))
+                ?.let { normalizeUrl(it, baseUrl) }
         } else null
 
         val version = if (rule.versionRegex.isNotBlank()) {
             val rx = runCatching { Regex(rule.versionRegex, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)) }
                 .getOrElse { return RuleParseResult(null, null, null, "Некорректный versionRegex: ${it.message}") }
-            extractFirstMatch(rx, scope)?.trim()
+            (extractFirstMatch(rx, afterScope) ?: extractFirstMatch(rx, fullScope))?.trim()
         } else {
-            val plain = scope.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ")
+            val plain = afterScope.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ")
             VersionComparator.extractFirstVersion(dlUrl?.substringAfterLast("/") ?: plain)
                 ?: VersionComparator.extractFirstVersion(plain)
         }
