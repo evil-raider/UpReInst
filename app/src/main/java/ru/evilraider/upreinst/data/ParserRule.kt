@@ -27,6 +27,8 @@ data class ParserRule(
     val backupSourceUrl: String = "",
     val upstreamRepo: String = "",
     val assetRegex: String = "",
+    val assetRegex2: String = "",
+    val assetRegex3: String = "",
     val fourPdaKeyword: String = "",
     val fallbackKeyword2: String = "",
     val fallbackKeyword3: String = "",
@@ -40,11 +42,17 @@ data class ParserRule(
     val enabled: Boolean = true,
     val note: String = ""
 ) {
+    fun orderedScopeKeywords(): List<String> =
+        listOf(scopeKeyword, fourPdaKeyword, fallbackKeyword2, fallbackKeyword3)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+
     fun hasHtmlSelectors(): Boolean =
         versionRegex.isNotBlank() ||
             downloadUrlRegex.isNotBlank() ||
             postUrlRegex.isNotBlank() ||
-            scopeKeyword.isNotBlank()
+            orderedScopeKeywords().isNotEmpty()
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("schemaVersion", schemaVersion)
@@ -58,6 +66,8 @@ data class ParserRule(
         put("backupSourceUrl", backupSourceUrl)
         put("upstreamRepo", upstreamRepo)
         put("assetRegex", assetRegex)
+        put("assetRegex2", assetRegex2)
+        put("assetRegex3", assetRegex3)
         put("fourPdaKeyword", fourPdaKeyword)
         put("fallbackKeyword2", fallbackKeyword2)
         put("fallbackKeyword3", fallbackKeyword3)
@@ -91,6 +101,8 @@ data class ParserRule(
                 backupSourceUrl = obj.optString("backupSourceUrl").trim(),
                 upstreamRepo = obj.optString("upstreamRepo").trim(),
                 assetRegex = obj.optString("assetRegex").trim(),
+                assetRegex2 = obj.optString("assetRegex2").trim(),
+                assetRegex3 = obj.optString("assetRegex3").trim(),
                 fourPdaKeyword = obj.optString("fourPdaKeyword").trim(),
                 fallbackKeyword2 = obj.optString("fallbackKeyword2").trim(),
                 fallbackKeyword3 = obj.optString("fallbackKeyword3").trim(),
@@ -138,21 +150,42 @@ object RuleEngine {
     fun applyHtmlRule(html: String, baseUrl: String, rule: ParserRule): RuleParseResult {
         if (html.isBlank()) return RuleParseResult(null, null, null, "Пустой HTML")
 
-        val keyword = rule.scopeKeyword.ifBlank { rule.fourPdaKeyword }
-        val afterScope: String
-        val fullScope: String
-        if (keyword.isNotBlank()) {
-            val idx = html.indexOf(keyword, ignoreCase = true)
-            if (idx < 0) return RuleParseResult(null, null, null, "Ключ «$keyword» не найден")
-            val start = (idx - rule.scopeBeforeChars).coerceAtLeast(0)
-            val end = (idx + rule.scopeAfterChars).coerceAtMost(html.length)
-            afterScope = html.substring(idx, end)
-            fullScope = html.substring(start, end)
-        } else {
-            afterScope = html.take(200_000)
-            fullScope = afterScope
+        val keywords = rule.orderedScopeKeywords()
+        if (keywords.isEmpty()) {
+            val full = html.take(200_000)
+            return applyInWindow(full, full, baseUrl, rule)
         }
 
+        var lastNoMatchErr: String? = null
+        for (keyword in keywords) {
+            val idx = html.indexOf(keyword, ignoreCase = true)
+            if (idx < 0) {
+                lastNoMatchErr = "Ключ «$keyword» не найден"
+                continue
+            }
+            val start = (idx - rule.scopeBeforeChars).coerceAtLeast(0)
+            val end = (idx + rule.scopeAfterChars).coerceAtMost(html.length)
+            val afterScope = html.substring(idx, end)
+            val fullScope = html.substring(start, end)
+            val attempt = applyInWindow(afterScope, fullScope, baseUrl, rule)
+            if (attempt.error != null) return attempt
+            if (attempt.version != null || attempt.downloadUrl != null || attempt.postUrl != null) {
+                return attempt
+            }
+            lastNoMatchErr = "По ключу «$keyword» совпадений нет"
+        }
+        return RuleParseResult(
+            null, null, null,
+            if (keywords.size > 1) "Не найдено по: ${keywords.joinToString(" / ")}" else lastNoMatchErr
+        )
+    }
+
+    private fun applyInWindow(
+        afterScope: String,
+        fullScope: String,
+        baseUrl: String,
+        rule: ParserRule
+    ): RuleParseResult {
         val dlUrl = if (rule.downloadUrlRegex.isNotBlank()) {
             val rx = runCatching { Regex(rule.downloadUrlRegex, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)) }
                 .getOrElse { return RuleParseResult(null, null, null, "Некорректный downloadUrlRegex: ${it.message}") }
@@ -269,6 +302,8 @@ object RulePackManager {
             backupSourceUrl = record.backupSourceUrl,
             upstreamRepo = record.upstreamRepo,
             assetRegex = record.assetRegex,
+            assetRegex2 = record.assetRegex2,
+            assetRegex3 = record.assetRegex3,
             fourPdaKeyword = record.fourPdaKeyword,
             fallbackKeyword2 = record.fallbackKeyword2,
             fallbackKeyword3 = record.fallbackKeyword3,
@@ -379,6 +414,8 @@ object RulePackManager {
                     backupSourceUrl = rule.backupSourceUrl.ifBlank { match.backupSourceUrl },
                     upstreamRepo = rule.upstreamRepo.ifBlank { match.upstreamRepo },
                     assetRegex = rule.assetRegex.ifBlank { match.assetRegex },
+                    assetRegex2 = rule.assetRegex2.ifBlank { match.assetRegex2 },
+                    assetRegex3 = rule.assetRegex3.ifBlank { match.assetRegex3 },
                     fourPdaKeyword = rule.fourPdaKeyword.ifBlank { match.fourPdaKeyword },
                     fallbackKeyword2 = rule.fallbackKeyword2.ifBlank { match.fallbackKeyword2 },
                     fallbackKeyword3 = rule.fallbackKeyword3.ifBlank { match.fallbackKeyword3 },
@@ -413,6 +450,8 @@ object RulePackManager {
                     backupSourceUrl = rule.backupSourceUrl,
                     upstreamRepo = rule.upstreamRepo,
                     assetRegex = rule.assetRegex,
+                    assetRegex2 = rule.assetRegex2,
+                    assetRegex3 = rule.assetRegex3,
                     fourPdaKeyword = rule.fourPdaKeyword,
                     fallbackKeyword2 = rule.fallbackKeyword2,
                     fallbackKeyword3 = rule.fallbackKeyword3,

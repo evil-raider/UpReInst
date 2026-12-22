@@ -73,7 +73,8 @@ object SourceClients {
         entryType: EntryType,
         assetRegex: String,
         githubToken: String = "",
-        preferredAbi: String = "auto"
+        preferredAbi: String = "auto",
+        assetRegexes: List<String> = emptyList()
     ): Result<ReleaseInfo> = runCatching {
         val latestUrl = "https://api.github.com/repos/$ownerRepo/releases/latest"
         val jsonText = executeGet(latestUrl, githubToken = githubToken).getOrElse {
@@ -95,7 +96,10 @@ object SourceClients {
         val htmlUrl = releaseObj.optString("html_url")
         val publishedAt = releaseObj.optString("published_at")
         val assets = releaseObj.optJSONArray("assets") ?: JSONArray()
-        val picked = pickBestAsset(assets, entryType, assetRegex, preferredAbi)
+        val orderedRegexes = assetRegexes.ifEmpty {
+            listOf(assetRegex).filter { it.isNotBlank() }
+        }
+        val picked = pickBestAsset(assets, entryType, orderedRegexes, preferredAbi)
         ReleaseInfo(
             tag = tag,
             name = name,
@@ -117,6 +121,18 @@ object SourceClients {
         entryType: EntryType,
         assetRegex: String,
         preferredAbi: String = "auto"
+    ): Pair<String, String>? = pickBestAsset(
+        assets = assets,
+        entryType = entryType,
+        assetRegexes = listOf(assetRegex).filter { it.isNotBlank() },
+        preferredAbi = preferredAbi
+    )
+
+    fun pickBestAsset(
+        assets: JSONArray,
+        entryType: EntryType,
+        assetRegexes: List<String>,
+        preferredAbi: String = "auto"
     ): Pair<String, String>? {
         val items = mutableListOf<Pair<String, String>>()
         for (i in 0 until assets.length()) {
@@ -131,14 +147,13 @@ object SourceClients {
         val extFiltered = items.filter { it.second.endsWith(wantExt, ignoreCase = true) }
             .ifEmpty { items }
 
-        // 1. User regex filter
-        if (assetRegex.isNotBlank()) {
-            val regex = runCatching { Regex(assetRegex, RegexOption.IGNORE_CASE) }.getOrNull()
-            if (regex != null) {
-                val regexMatched = extFiltered.filter { regex.containsMatchIn(it.second) }
-                if (regexMatched.isNotEmpty()) {
-                    return pickByAbiAndRelease(regexMatched, preferredAbi)
-                }
+        // 1. Ordered user regex filters (priority 1 -> 2 -> 3)
+        for (pattern in assetRegexes) {
+            if (pattern.isBlank()) continue
+            val regex = runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }.getOrNull() ?: continue
+            val regexMatched = extFiltered.filter { regex.containsMatchIn(it.second) }
+            if (regexMatched.isNotEmpty()) {
+                return pickByAbiAndRelease(regexMatched, preferredAbi)
             }
         }
 

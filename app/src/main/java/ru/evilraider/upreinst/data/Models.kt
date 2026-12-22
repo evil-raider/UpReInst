@@ -91,6 +91,8 @@ data class AppRecord(
     val forkRepo: String = "",
     val upstreamRepo: String = "",
     val assetRegex: String = "",
+    val assetRegex2: String = "",
+    val assetRegex3: String = "",
     val fourPdaKeyword: String = "",
     val fallbackKeyword2: String = "",
     val fallbackKeyword3: String = "",
@@ -131,6 +133,11 @@ data class AppRecord(
 
     val isPlayAutoUpdateOff: Boolean
         get() = sourceType == SourceType.GOOGLE_PLAY && playAutoUpdateDisabled
+
+    fun orderedAssetRegexes(): List<String> =
+        listOf(assetRegex, assetRegex2, assetRegex3)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
 
     fun orderedSearchKeywords(): List<String> =
         listOf(fourPdaKeyword, fallbackKeyword2, fallbackKeyword3)
@@ -233,6 +240,8 @@ data class AppRecord(
         put("forkRepo", forkRepo)
         put("upstreamRepo", upstreamRepo)
         put("assetRegex", assetRegex)
+        put("assetRegex2", assetRegex2)
+        put("assetRegex3", assetRegex3)
         put("fourPdaKeyword", fourPdaKeyword)
         put("fallbackKeyword2", fallbackKeyword2)
         put("fallbackKeyword3", fallbackKeyword3)
@@ -288,6 +297,8 @@ data class AppRecord(
                 forkRepo = obj.optString("forkRepo"),
                 upstreamRepo = obj.optString("upstreamRepo"),
                 assetRegex = obj.optString("assetRegex"),
+                assetRegex2 = obj.optString("assetRegex2"),
+                assetRegex3 = obj.optString("assetRegex3"),
                 fourPdaKeyword = obj.optString("fourPdaKeyword"),
                 fallbackKeyword2 = obj.optString("fallbackKeyword2"),
                 fallbackKeyword3 = obj.optString("fallbackKeyword3"),

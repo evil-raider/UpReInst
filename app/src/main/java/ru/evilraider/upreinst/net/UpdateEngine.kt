@@ -53,7 +53,8 @@ class UpdateEngine(
                         entryType = record.entryType,
                         assetRegex = record.assetRegex,
                         githubToken = settings.githubToken,
-                        preferredAbi = settings.preferredAbi
+                        preferredAbi = settings.preferredAbi,
+                        assetRegexes = record.orderedAssetRegexes()
                     )
                     if (relRes.isFailure && record.backupSourceUrl.isNotBlank()) {
                         val backupRepo = SourceClients.extractGitHubOwnerRepo(record.backupSourceUrl)
@@ -63,7 +64,8 @@ class UpdateEngine(
                                 entryType = record.entryType,
                                 assetRegex = record.assetRegex,
                                 githubToken = settings.githubToken,
-                                preferredAbi = settings.preferredAbi
+                                preferredAbi = settings.preferredAbi,
+                                assetRegexes = record.orderedAssetRegexes()
                             )
                         }
                     }
@@ -108,7 +110,8 @@ class UpdateEngine(
                         entryType = EntryType.KERNELSU_MODULE,
                         assetRegex = record.assetRegex.ifBlank { "\\.zip$" },
                         githubToken = settings.githubToken,
-                        preferredAbi = settings.preferredAbi
+                        preferredAbi = settings.preferredAbi,
+                        assetRegexes = record.orderedAssetRegexes().ifEmpty { listOf("\\.zip$") }
                     )
                     relRes.onSuccess { rel ->
                         val isNewer = record.installedVersion.isBlank() ||

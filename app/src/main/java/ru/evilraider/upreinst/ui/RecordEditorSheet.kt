@@ -94,6 +94,8 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             b.editBackupUrl.setText(rec.backupSourceUrl)
             b.editUpstreamRepo.setText(rec.upstreamRepo)
             b.editAssetRegex.setText(rec.assetRegex)
+            b.editAssetRegex2.setText(rec.assetRegex2)
+            b.editAssetRegex3.setText(rec.assetRegex3)
             b.editFourPdaKeyword.setText(rec.fourPdaKeyword)
             b.editFallbackKeyword2.setText(rec.fallbackKeyword2)
             b.editFallbackKeyword3.setText(rec.fallbackKeyword3)
@@ -234,6 +236,8 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             forkRepo = forkRepo,
             upstreamRepo = upRepo,
             assetRegex = b.editAssetRegex.text?.toString()?.trim().orEmpty(),
+            assetRegex2 = b.editAssetRegex2.text?.toString()?.trim().orEmpty(),
+            assetRegex3 = b.editAssetRegex3.text?.toString()?.trim().orEmpty(),
             fourPdaKeyword = b.editFourPdaKeyword.text?.toString()?.trim().orEmpty(),
             fallbackKeyword2 = b.editFallbackKeyword2.text?.toString()?.trim().orEmpty(),
             fallbackKeyword3 = b.editFallbackKeyword3.text?.toString()?.trim().orEmpty(),

@@ -369,5 +369,42 @@ class UpReInstUnitTest {
             .getOrThrow()
         assertEquals(1, zipRules.size)
         assertEquals("seed:opera_mod", zipRules[0].targetRecordId)
+
+        // RuleEngine keyword fallback: keyword 1 missing -> falls back to keyword 2
+        val fallbackRule = rule.copy(
+            scopeKeyword = "",
+            fourPdaKeyword = "missing_mod",
+            fallbackKeyword2 = "котфуций",
+            fallbackKeyword3 = "third_mod",
+            assetRegex = "nonexistent",
+            assetRegex2 = "standard",
+            assetRegex3 = "foss"
+        )
+        val fbParsed = ru.evilraider.upreinst.data.RuleEngine.applyHtmlRule(
+            sampleHtml,
+            "https://4pda.to/forum/index.php?showtopic=999",
+            fallbackRule
+        )
+        assertEquals(null, fbParsed.error)
+        assertEquals("88.1.4600", fbParsed.version)
+        assertEquals("https://4pda.to/forum/dl/post/555/Opera_88.1.4600_mod.apk", fbParsed.downloadUrl)
+        assertEquals(fallbackRule, ru.evilraider.upreinst.data.ParserRule.fromJson(fallbackRule.toJson()))
+
+        // GitHub assetRegex fallback 1 -> 2 -> 3
+        val assets = org.json.JSONArray()
+            .put(org.json.JSONObject().put("name", "App-foss.apk").put("browser_download_url", "https://example/foss.apk"))
+            .put(org.json.JSONObject().put("name", "App-standard.apk").put("browser_download_url", "https://example/std.apk"))
+        val pickedFallback = SourceClients.pickBestAsset(
+            assets,
+            ru.evilraider.upreinst.data.EntryType.APP,
+            listOf("missing", "standard", "foss")
+        )
+        assertEquals("App-standard.apk", pickedFallback?.second)
+        val pickedThird = SourceClients.pickBestAsset(
+            assets,
+            ru.evilraider.upreinst.data.EntryType.APP,
+            listOf("missing1", "", "foss")
+        )
+        assertEquals("App-foss.apk", pickedThird?.second)
     }
 }
