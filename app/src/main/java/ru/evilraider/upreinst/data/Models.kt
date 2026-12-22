@@ -5,13 +5,11 @@ import org.json.JSONObject
 
 enum class EntryType(val label: String) {
     APP("Приложение"),
-    KERNELSU_MODULE("KernelSU-модуль"),
-    LLM_FORK("Форк (LLM)");
+    KERNELSU_MODULE("KernelSU-модуль");
 
     companion object {
         fun fromName(value: String?): EntryType = when {
             value.equals("KERNELSU_MODULE", ignoreCase = true) -> KERNELSU_MODULE
-            value.equals("LLM_FORK", ignoreCase = true) -> LLM_FORK
             else -> APP
         }
     }
@@ -42,7 +40,8 @@ enum class SourceType(
 enum class UpdatePolicy(val label: String) {
     AUTO("Автообновление"),
     MANUAL("Только вручную"),
-    FREEZE("Заморозить версию");
+    FREEZE("Заморозить версию"),
+    EXCLUDED("Исключено");
 
     companion object {
         fun fromName(value: String?): UpdatePolicy =
@@ -67,14 +66,16 @@ enum class EntryStatus(
     val badgeText: String
 ) {
     ERROR(0, "⚠ ", "Сбой"),
-    NO_SOURCE(1, "", "?"),
-    NOT_INSTALLED(2, "× ", "Не уст."),
-    FORK_UPDATE(3, "↻ ", "Форк"),
-    AUTO_READY(4, "↑ ", "Авто"),
-    MANUAL_REVIEW(5, "• ", "Руч."),
-    PLAY_NO_AUTO(6, "", "GP!"),
-    OK(7, "", ""),
-    STORE(8, "", "")
+    LLM_STALE(1, "⚠ ", "LLM"),
+    NO_SOURCE(2, "", "?"),
+    NOT_INSTALLED(3, "× ", "Не уст."),
+    LLM_UPDATE(4, "↻ ", "LLM"),
+    AUTO_READY(5, "↑ ", "Авто"),
+    MANUAL_REVIEW(6, "• ", "Руч."),
+    PLAY_NO_AUTO(7, "", "GP!"),
+    OK(8, "", ""),
+    STORE(9, "", ""),
+    EXCLUDED(10, "", "Исключ.")
 }
 
 data class AppRecord(
@@ -91,6 +92,8 @@ data class AppRecord(
     val upstreamRepo: String = "",
     val assetRegex: String = "",
     val fourPdaKeyword: String = "",
+    val fallbackKeyword2: String = "",
+    val fallbackKeyword3: String = "",
     val updatePolicy: UpdatePolicy = UpdatePolicy.AUTO,
     val note: String = "",
     val installedVersion: String = "",
@@ -106,6 +109,7 @@ data class AppRecord(
     val deferredAtEpochMs: Long = 0L,
     val lastCheckedAtEpochMs: Long = 0L,
     val lastUpdatedAtEpochMs: Long = 0L,
+    val lastReleaseEpochMs: Long = 0L,
     val addedAtEpochMs: Long = System.currentTimeMillis(),
     val needsManualReview: Boolean = false,
     val manualReason: String = "",
@@ -115,11 +119,43 @@ data class AppRecord(
     val playAutoUpdateDisabled: Boolean = false,
     val customRule: ParserRule? = null
 ) {
+    /** True for any personal LLM app (fork or non-fork smali/custom edit). */
+    val isLlm: Boolean
+        get() = isLlmFork || upstreamRepo.isNotBlank()
+
     val effectiveIsFork: Boolean
-        get() = entryType == EntryType.LLM_FORK || isLlmFork || upstreamRepo.isNotBlank()
+        get() = isLlm
+
+    val isExcluded: Boolean
+        get() = updatePolicy == UpdatePolicy.EXCLUDED
 
     val isPlayAutoUpdateOff: Boolean
         get() = sourceType == SourceType.GOOGLE_PLAY && playAutoUpdateDisabled
+
+    fun orderedSearchKeywords(): List<String> =
+        listOf(fourPdaKeyword, fallbackKeyword2, fallbackKeyword3)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+
+    fun effectiveLastUpdateEpochMs(): Long =
+        lastReleaseEpochMs.takeIf { it > 0L }
+            ?: lastUpdatedAtEpochMs.takeIf { it > 0L }
+            ?: addedAtEpochMs
+
+    fun llmDaysSinceUpdate(nowMs: Long = System.currentTimeMillis()): Long {
+        val last = effectiveLastUpdateEpochMs()
+        if (last <= 0L || nowMs <= last) return 0L
+        return (nowMs - last) / 86_400_000L
+    }
+
+    fun isLlmStale(nowMs: Long, staleThresholdDays: Int): Boolean {
+        if (!isLlm || isExcluded || updatePolicy == UpdatePolicy.FREEZE || staleThresholdDays <= 0) {
+            return false
+        }
+        val last = effectiveLastUpdateEpochMs()
+        if (last <= 0L) return false
+        return (nowMs - last) >= staleThresholdDays.toLong() * 86_400_000L
+    }
 
     fun effectiveOpenUrl(): String {
         if (sourceType == SourceType.TELEGRAM && latestPostUrl.isNotBlank()) return latestPostUrl
@@ -146,6 +182,7 @@ data class AppRecord(
     }
 
     fun shouldAppearInManualQueue(): Boolean {
+        if (isExcluded) return false
         if (deferredUntilManualCycle) return false
         if (updatePolicy == UpdatePolicy.FREEZE) return false
         return needsManualReview ||
@@ -161,11 +198,16 @@ data class AppRecord(
         return sourceType.supportsAutoInstall && effectiveOpenUrl().isNotBlank()
     }
 
-    fun resolveStatus(): EntryStatus = when {
+    fun resolveStatus(
+        nowMs: Long = System.currentTimeMillis(),
+        llmStaleDays: Int = 0
+    ): EntryStatus = when {
+        isExcluded -> EntryStatus.EXCLUDED
         lastError.isNotBlank() -> EntryStatus.ERROR
+        isLlmStale(nowMs, llmStaleDays) -> EntryStatus.LLM_STALE
         sourceType == SourceType.UNKNOWN -> EntryStatus.NO_SOURCE
         installState == InstallState.NOT_INSTALLED -> EntryStatus.NOT_INSTALLED
-        upstreamUpdateAvailable -> EntryStatus.FORK_UPDATE
+        upstreamUpdateAvailable -> EntryStatus.LLM_UPDATE
         hasAutoUpdateReady -> EntryStatus.AUTO_READY
         needsManualReview && shouldAppearInManualQueue() -> EntryStatus.MANUAL_REVIEW
         isPlayAutoUpdateOff && updatePolicy != UpdatePolicy.FREEZE -> EntryStatus.PLAY_NO_AUTO
@@ -173,7 +215,10 @@ data class AppRecord(
         else -> EntryStatus.OK
     }
 
-    fun importanceRank(): Int = resolveStatus().rank
+    fun importanceRank(
+        nowMs: Long = System.currentTimeMillis(),
+        llmStaleDays: Int = 0
+    ): Int = resolveStatus(nowMs, llmStaleDays).rank
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -184,11 +229,13 @@ data class AppRecord(
         put("sourceUrl", sourceUrl)
         put("backupSourceType", backupSourceType?.name ?: "")
         put("backupSourceUrl", backupSourceUrl)
-        put("isLlmFork", effectiveIsFork)
+        put("isLlmFork", isLlm)
         put("forkRepo", forkRepo)
         put("upstreamRepo", upstreamRepo)
         put("assetRegex", assetRegex)
         put("fourPdaKeyword", fourPdaKeyword)
+        put("fallbackKeyword2", fallbackKeyword2)
+        put("fallbackKeyword3", fallbackKeyword3)
         put("updatePolicy", updatePolicy.name)
         put("note", note)
         put("installedVersion", installedVersion)
@@ -204,6 +251,7 @@ data class AppRecord(
         put("deferredAtEpochMs", deferredAtEpochMs)
         put("lastCheckedAtEpochMs", lastCheckedAtEpochMs)
         put("lastUpdatedAtEpochMs", lastUpdatedAtEpochMs)
+        put("lastReleaseEpochMs", lastReleaseEpochMs)
         put("addedAtEpochMs", addedAtEpochMs)
         put("needsManualReview", needsManualReview)
         put("manualReason", manualReason)
@@ -217,12 +265,11 @@ data class AppRecord(
     companion object {
         fun fromJson(obj: JSONObject): AppRecord {
             val rawEntry = obj.optString("entryType")
-            val isFork = obj.optBoolean("isLlmFork", false)
-            val parsedEntry = when {
-                rawEntry.equals("KERNELSU_MODULE", ignoreCase = true) -> EntryType.KERNELSU_MODULE
-                rawEntry.equals("LLM_FORK", ignoreCase = true) || isFork -> EntryType.LLM_FORK
-                else -> EntryType.APP
-            }
+            val isLegacyLlmEntry = rawEntry.equals("LLM_FORK", ignoreCase = true)
+            val isLlm = obj.optBoolean("isLlmFork", false) ||
+                obj.optBoolean("isLlm", false) ||
+                isLegacyLlmEntry
+            val parsedEntry = EntryType.fromName(rawEntry)
             val parsedRule = obj.optJSONObject("customRule")?.let {
                 runCatching { ParserRule.fromJson(it) }.getOrNull()
             }
@@ -237,11 +284,13 @@ data class AppRecord(
                     SourceType.fromName(it)
                 },
                 backupSourceUrl = obj.optString("backupSourceUrl"),
-                isLlmFork = isFork || parsedEntry == EntryType.LLM_FORK,
+                isLlmFork = isLlm,
                 forkRepo = obj.optString("forkRepo"),
                 upstreamRepo = obj.optString("upstreamRepo"),
                 assetRegex = obj.optString("assetRegex"),
                 fourPdaKeyword = obj.optString("fourPdaKeyword"),
+                fallbackKeyword2 = obj.optString("fallbackKeyword2"),
+                fallbackKeyword3 = obj.optString("fallbackKeyword3"),
                 updatePolicy = UpdatePolicy.fromName(obj.optString("updatePolicy")),
                 note = obj.optString("note"),
                 installedVersion = obj.optString("installedVersion"),
@@ -257,6 +306,7 @@ data class AppRecord(
                 deferredAtEpochMs = obj.optLong("deferredAtEpochMs", 0L),
                 lastCheckedAtEpochMs = obj.optLong("lastCheckedAtEpochMs", 0L),
                 lastUpdatedAtEpochMs = obj.optLong("lastUpdatedAtEpochMs", 0L),
+                lastReleaseEpochMs = obj.optLong("lastReleaseEpochMs", 0L),
                 addedAtEpochMs = obj.optLong("addedAtEpochMs", System.currentTimeMillis()),
                 needsManualReview = obj.optBoolean("needsManualReview", false),
                 manualReason = obj.optString("manualReason"),
@@ -323,20 +373,21 @@ data class QueueState(
 }
 
 /**
- * Filter chips ordered by importance with Play & RuStore placed at the far right.
+ * Filter chips ordered by importance with Play, RuStore, and Excluded placed at the far right.
  */
 enum class ListFilter(val label: String) {
     ALL("Все"),
     ERROR("Сбой"),
+    LLM("LLM"),
     NOT_INSTALLED("Не уст."),
     UNKNOWN("?"),
     MANUAL("Руч."),
     AUTO("Авто"),
-    FORKS("Форки"),
     GITHUB("GitHub"),
     FOUR_PDA("4PDA"),
     TELEGRAM("TG"),
     KERNELSU("KernelSU"),
     GOOGLE_PLAY("Play"),
-    RUSTORE("RuStore")
+    RUSTORE("RuStore"),
+    EXCLUDED("Исключ.")
 }

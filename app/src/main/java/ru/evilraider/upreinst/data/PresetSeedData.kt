@@ -168,12 +168,12 @@ object PresetSeedData {
                 addedAtEpochMs = now
             ),
 
-            // --- Personal LLM Forks (original names + EntryType.LLM_FORK) ---
+            // --- Personal LLM Apps (EntryType.APP + isLlmFork = true status flag) ---
             AppRecord(
                 id = "seed:nothingtweaks",
                 displayName = "NothingTweaks",
                 packageOrModuleId = "com.souleven.nothingos",
-                entryType = EntryType.LLM_FORK,
+                entryType = EntryType.APP,
                 sourceType = SourceType.GITHUB,
                 sourceUrl = "https://github.com/evil-raider/NothingTweaks",
                 isLlmFork = true,
@@ -186,7 +186,7 @@ object PresetSeedData {
                 id = "seed:fossify_gallery",
                 displayName = "Gallery",
                 packageOrModuleId = "org.fossify.gallery",
-                entryType = EntryType.LLM_FORK,
+                entryType = EntryType.APP,
                 sourceType = SourceType.GITHUB,
                 sourceUrl = "https://github.com/evil-raider/Gallery",
                 isLlmFork = true,
@@ -200,7 +200,7 @@ object PresetSeedData {
                 id = "seed:fenrir",
                 displayName = "Fenrir for VK",
                 packageOrModuleId = "dev.ragnarok.fenrir",
-                entryType = EntryType.LLM_FORK,
+                entryType = EntryType.APP,
                 sourceType = SourceType.GITHUB,
                 sourceUrl = "https://github.com/evil-raider/Fenrir-for-VK",
                 isLlmFork = true,
@@ -214,7 +214,7 @@ object PresetSeedData {
                 id = "seed:iconify",
                 displayName = "Iconify",
                 packageOrModuleId = "com.drdisagree.iconify.foss",
-                entryType = EntryType.LLM_FORK,
+                entryType = EntryType.APP,
                 sourceType = SourceType.GITHUB,
                 sourceUrl = "https://github.com/evil-raider/Iconify",
                 isLlmFork = true,
@@ -229,7 +229,7 @@ object PresetSeedData {
                 id = "seed:solid_picker",
                 displayName = "Solid Picker Xposed",
                 packageOrModuleId = "dev.solidpicker.xposed",
-                entryType = EntryType.LLM_FORK,
+                entryType = EntryType.APP,
                 sourceType = SourceType.GITHUB,
                 sourceUrl = "https://github.com/evil-raider/solid-picker-xposed",
                 isLlmFork = true,
@@ -241,7 +241,7 @@ object PresetSeedData {
                 id = "seed:lawndesk",
                 displayName = "Lawndesk",
                 packageOrModuleId = "net.ohrz.lawndesk",
-                entryType = EntryType.LLM_FORK,
+                entryType = EntryType.APP,
                 sourceType = SourceType.GITHUB,
                 sourceUrl = "https://github.com/evil-raider/Lawndesk",
                 isLlmFork = true,
@@ -255,15 +255,15 @@ object PresetSeedData {
                 id = "seed:ticktick_mod",
                 displayName = "TickTick",
                 packageOrModuleId = "com.ticktick.task",
-                entryType = EntryType.LLM_FORK,
-                sourceType = SourceType.CUSTOM_URL,
+                entryType = EntryType.APP,
+                sourceType = SourceType.FOUR_PDA,
                 isLlmFork = true,
                 updatePolicy = UpdatePolicy.MANUAL,
-                note = "Личная правка smali",
+                note = "LLM (личная правка smali, не форк)",
                 addedAtEpochMs = now
             ),
 
-            // --- Store / 4PDA apps ---
+            // --- Store / 4PDA Mods ---
             AppRecord(
                 id = "seed:mirpay",
                 displayName = "MirPay",
@@ -280,11 +280,12 @@ object PresetSeedData {
                 displayName = "Авито",
                 packageOrModuleId = "com.avito.android",
                 entryType = EntryType.APP,
-                sourceType = SourceType.RUSTORE,
-                sourceUrl = "https://www.rustore.ru/catalog/app/com.avito.android",
+                sourceType = SourceType.FOUR_PDA,
+                sourceUrl = "",
                 backupSourceType = SourceType.TELEGRAM,
                 backupSourceUrl = "https://t.me/BlackViperMod",
                 updatePolicy = UpdatePolicy.MANUAL,
+                note = "Мод 4PDA (резерв: BlackViperMod)",
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -292,8 +293,9 @@ object PresetSeedData {
                 displayName = "Digi Clock Widget",
                 packageOrModuleId = "sk.michalec.SimpleDigiClockWidget",
                 entryType = EntryType.APP,
-                sourceType = SourceType.GOOGLE_PLAY,
+                sourceType = SourceType.FOUR_PDA,
                 updatePolicy = UpdatePolicy.MANUAL,
+                note = "Мод 4PDA — укажи тему",
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -301,8 +303,9 @@ object PresetSeedData {
                 displayName = "CPU-Z",
                 packageOrModuleId = "com.cpuid.cpu_z",
                 entryType = EntryType.APP,
-                sourceType = SourceType.GOOGLE_PLAY,
+                sourceType = SourceType.FOUR_PDA,
                 updatePolicy = UpdatePolicy.MANUAL,
+                note = "Мод 4PDA — укажи тему",
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -310,9 +313,9 @@ object PresetSeedData {
                 displayName = "MX Player",
                 packageOrModuleId = "com.mxtech.videoplayer.ad",
                 entryType = EntryType.APP,
-                sourceType = SourceType.UNKNOWN,
+                sourceType = SourceType.FOUR_PDA,
                 updatePolicy = UpdatePolicy.MANUAL,
-                note = "Указать источник (4PDA / магазин)",
+                note = "Мод 4PDA — укажи тему",
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -320,8 +323,9 @@ object PresetSeedData {
                 displayName = "FilterBox",
                 packageOrModuleId = "com.catchingnow.np",
                 entryType = EntryType.APP,
-                sourceType = SourceType.GOOGLE_PLAY,
+                sourceType = SourceType.FOUR_PDA,
                 updatePolicy = UpdatePolicy.MANUAL,
+                note = "Мод 4PDA — укажи тему",
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -329,8 +333,9 @@ object PresetSeedData {
                 displayName = "PingTools",
                 packageOrModuleId = "ua.com.streamsoft.pingtools",
                 entryType = EntryType.APP,
-                sourceType = SourceType.GOOGLE_PLAY,
+                sourceType = SourceType.FOUR_PDA,
                 updatePolicy = UpdatePolicy.MANUAL,
+                note = "Мод 4PDA — укажи тему",
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -338,9 +343,9 @@ object PresetSeedData {
                 displayName = "USB Camera Pro",
                 packageOrModuleId = "com.shenyaocn.android.usbcamerapro",
                 entryType = EntryType.APP,
-                sourceType = SourceType.UNKNOWN,
+                sourceType = SourceType.FOUR_PDA,
                 updatePolicy = UpdatePolicy.MANUAL,
-                note = "Указать источник (4PDA / магазин)",
+                note = "Мод 4PDA — укажи тему",
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -348,9 +353,9 @@ object PresetSeedData {
                 displayName = "WPS Office",
                 packageOrModuleId = "cn.wps.moffice_eng",
                 entryType = EntryType.APP,
-                sourceType = SourceType.UNKNOWN,
+                sourceType = SourceType.FOUR_PDA,
                 updatePolicy = UpdatePolicy.MANUAL,
-                note = "Указать источник (4PDA / магазин)",
+                note = "Мод 4PDA — укажи тему",
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -358,8 +363,9 @@ object PresetSeedData {
                 displayName = "WiFi Analyzer",
                 packageOrModuleId = "com.vrem.wifianalyzer",
                 entryType = EntryType.APP,
-                sourceType = SourceType.UNKNOWN,
+                sourceType = SourceType.FOUR_PDA,
                 updatePolicy = UpdatePolicy.MANUAL,
+                note = "Мод 4PDA — укажи тему",
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -367,9 +373,9 @@ object PresetSeedData {
                 displayName = "Пикабу",
                 packageOrModuleId = "ru.pikabu.android",
                 entryType = EntryType.APP,
-                sourceType = SourceType.UNKNOWN,
+                sourceType = SourceType.FOUR_PDA,
                 updatePolicy = UpdatePolicy.MANUAL,
-                note = "Проверить источник",
+                note = "Мод 4PDA — укажи тему",
                 addedAtEpochMs = now
             )
         )
@@ -382,6 +388,20 @@ object PresetSeedData {
         "seed:corepatch" to "org.lsposed.corepatch",
         "seed:nostoragerestrict" to "com.github.dan.NoStorageRestrict",
         "seed:vector_lsposed" to "zygisk_vector"
+    )
+
+    /** Seed IDs migrated from store/unknown to 4PDA mods in v1.0.5. */
+    val FOUR_PDA_MOD_SEED_IDS = setOf(
+        "seed:ticktick_mod",
+        "seed:avito",
+        "seed:digiclock",
+        "seed:cpuz",
+        "seed:mxplayer",
+        "seed:filterbox",
+        "seed:pingtools",
+        "seed:usbcamera",
+        "seed:wps",
+        "seed:wifianalyzer"
     )
 
     /** Old NOTE entries to remove during DB migration. */

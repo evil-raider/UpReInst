@@ -28,6 +28,8 @@ data class ParserRule(
     val upstreamRepo: String = "",
     val assetRegex: String = "",
     val fourPdaKeyword: String = "",
+    val fallbackKeyword2: String = "",
+    val fallbackKeyword3: String = "",
     val scopeKeyword: String = "",
     val scopeBeforeChars: Int = 600,
     val scopeAfterChars: Int = 4000,
@@ -57,6 +59,8 @@ data class ParserRule(
         put("upstreamRepo", upstreamRepo)
         put("assetRegex", assetRegex)
         put("fourPdaKeyword", fourPdaKeyword)
+        put("fallbackKeyword2", fallbackKeyword2)
+        put("fallbackKeyword3", fallbackKeyword3)
         put("scopeKeyword", scopeKeyword)
         put("scopeBeforeChars", scopeBeforeChars)
         put("scopeAfterChars", scopeAfterChars)
@@ -88,6 +92,8 @@ data class ParserRule(
                 upstreamRepo = obj.optString("upstreamRepo").trim(),
                 assetRegex = obj.optString("assetRegex").trim(),
                 fourPdaKeyword = obj.optString("fourPdaKeyword").trim(),
+                fallbackKeyword2 = obj.optString("fallbackKeyword2").trim(),
+                fallbackKeyword3 = obj.optString("fallbackKeyword3").trim(),
                 scopeKeyword = obj.optString("scopeKeyword").trim(),
                 scopeBeforeChars = obj.optInt("scopeBeforeChars", 600).coerceIn(0, 50_000),
                 scopeAfterChars = obj.optInt("scopeAfterChars", 4000).coerceIn(100, 200_000),
@@ -264,6 +270,8 @@ object RulePackManager {
             upstreamRepo = record.upstreamRepo,
             assetRegex = record.assetRegex,
             fourPdaKeyword = record.fourPdaKeyword,
+            fallbackKeyword2 = record.fallbackKeyword2,
+            fallbackKeyword3 = record.fallbackKeyword3,
             scopeKeyword = record.fourPdaKeyword,
             charset = if (capturedUrl.contains("4pda.to", ignoreCase = true)) "windows-1251" else "utf-8",
             enabled = true,
@@ -372,6 +380,8 @@ object RulePackManager {
                     upstreamRepo = rule.upstreamRepo.ifBlank { match.upstreamRepo },
                     assetRegex = rule.assetRegex.ifBlank { match.assetRegex },
                     fourPdaKeyword = rule.fourPdaKeyword.ifBlank { match.fourPdaKeyword },
+                    fallbackKeyword2 = rule.fallbackKeyword2.ifBlank { match.fallbackKeyword2 },
+                    fallbackKeyword3 = rule.fallbackKeyword3.ifBlank { match.fallbackKeyword3 },
                     note = rule.note.ifBlank { match.note },
                     customRule = rule,
                     lastError = "",
@@ -404,6 +414,8 @@ object RulePackManager {
                     upstreamRepo = rule.upstreamRepo,
                     assetRegex = rule.assetRegex,
                     fourPdaKeyword = rule.fourPdaKeyword,
+                    fallbackKeyword2 = rule.fallbackKeyword2,
+                    fallbackKeyword3 = rule.fallbackKeyword3,
                     updatePolicy = rule.updatePolicy ?: UpdatePolicy.MANUAL,
                     note = rule.note,
                     customRule = rule

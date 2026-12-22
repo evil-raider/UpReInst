@@ -57,6 +57,7 @@ class AppsFragment : Fragment() {
 
         adapter = AppsAdapter(
             pm = requireContext().packageManager,
+            llmStaleDaysProvider = { rec -> app.settings.effectiveLlmStaleDays(rec) },
             onRowClick = { rec ->
                 RecordEditorSheet.newInstance(rec.id).show(parentFragmentManager, "edit")
             },
@@ -202,8 +203,13 @@ class AppsFragment : Fragment() {
             ListFilter.MANUAL, ListFilter.UNKNOWN ->
                 ContextCompat.getColor(ctx, R.color.status_warn_bg) to
                     ContextCompat.getColor(ctx, R.color.status_warn_text)
-            ListFilter.FORKS, ListFilter.KERNELSU ->
+            ListFilter.LLM ->
+                0x220D9488 to 0xFF0F766E.toInt()
+            ListFilter.KERNELSU ->
                 0x227C3AED to 0xFF6D28D9.toInt()
+            ListFilter.EXCLUDED ->
+                ContextCompat.getColor(ctx, R.color.pill_neutral_bg) to
+                    ContextCompat.getColor(ctx, R.color.pill_neutral_text)
             else ->
                 ContextCompat.getColor(ctx, R.color.status_ok_bg) to
                     ContextCompat.getColor(ctx, R.color.status_ok_text)
@@ -284,10 +290,11 @@ class AppsFragment : Fragment() {
 
     private fun updateStatusStrip(app: UpReInstApp, records: List<AppRecord>) {
         val ctx = requireContext()
-        val errCount = records.count { it.lastError.isNotBlank() }
-        val autoCount = records.count { it.hasAutoUpdateReady }
-        val manualCount = records.count { it.shouldAppearInManualQueue() }
-        val missingCount = records.count { it.installState == InstallState.NOT_INSTALLED }
+        val active = records.filterNot { it.isExcluded }
+        val errCount = active.count { it.lastError.isNotBlank() }
+        val autoCount = active.count { it.hasAutoUpdateReady }
+        val manualCount = active.count { it.shouldAppearInManualQueue() }
+        val missingCount = active.count { it.installState == InstallState.NOT_INSTALLED }
 
         b.pillErrors.text = "Сбой: $errCount"
         b.pillErrors.backgroundTintList = ColorStateList.valueOf(
@@ -348,23 +355,29 @@ class AppsFragment : Fragment() {
     }
 
     private fun renderList(records: List<AppRecord>) {
+        val app = activity?.application as? UpReInstApp
+        val nowMs = System.currentTimeMillis()
         val q = searchQuery.lowercase()
+        val excludedTotal = records.count { it.isExcluded }
+        val activeTotal = records.size - excludedTotal
+
         val filtered = records.filter { rec ->
             val matchFilter = when (currentFilter) {
-                ListFilter.ALL -> true
-                ListFilter.ERROR -> rec.lastError.isNotBlank()
-                ListFilter.NOT_INSTALLED -> rec.installState == InstallState.NOT_INSTALLED
-                ListFilter.UNKNOWN -> rec.sourceType == SourceType.UNKNOWN
-                ListFilter.MANUAL -> rec.shouldAppearInManualQueue()
-                ListFilter.AUTO -> rec.hasAutoUpdateReady
-                ListFilter.FORKS -> rec.effectiveIsFork
-                ListFilter.GITHUB -> rec.sourceType == SourceType.GITHUB
-                ListFilter.FOUR_PDA -> rec.sourceType == SourceType.FOUR_PDA
-                ListFilter.TELEGRAM -> rec.sourceType == SourceType.TELEGRAM
-                ListFilter.KERNELSU -> rec.entryType == EntryType.KERNELSU_MODULE ||
-                    rec.sourceType == SourceType.KERNELSU_REPO
-                ListFilter.GOOGLE_PLAY -> rec.sourceType == SourceType.GOOGLE_PLAY
-                ListFilter.RUSTORE -> rec.sourceType == SourceType.RUSTORE
+                ListFilter.EXCLUDED -> rec.isExcluded
+                ListFilter.ALL -> !rec.isExcluded || q.isNotBlank()
+                ListFilter.ERROR -> !rec.isExcluded && rec.lastError.isNotBlank()
+                ListFilter.LLM -> !rec.isExcluded && rec.isLlm
+                ListFilter.NOT_INSTALLED -> !rec.isExcluded && rec.installState == InstallState.NOT_INSTALLED
+                ListFilter.UNKNOWN -> !rec.isExcluded && rec.sourceType == SourceType.UNKNOWN
+                ListFilter.MANUAL -> !rec.isExcluded && rec.shouldAppearInManualQueue()
+                ListFilter.AUTO -> !rec.isExcluded && rec.hasAutoUpdateReady
+                ListFilter.GITHUB -> !rec.isExcluded && rec.sourceType == SourceType.GITHUB
+                ListFilter.FOUR_PDA -> !rec.isExcluded && rec.sourceType == SourceType.FOUR_PDA
+                ListFilter.TELEGRAM -> !rec.isExcluded && rec.sourceType == SourceType.TELEGRAM
+                ListFilter.KERNELSU -> !rec.isExcluded && (rec.entryType == EntryType.KERNELSU_MODULE ||
+                    rec.sourceType == SourceType.KERNELSU_REPO)
+                ListFilter.GOOGLE_PLAY -> !rec.isExcluded && rec.sourceType == SourceType.GOOGLE_PLAY
+                ListFilter.RUSTORE -> !rec.isExcluded && rec.sourceType == SourceType.RUSTORE
             }
             if (!matchFilter) return@filter false
             if (q.isBlank()) return@filter true
@@ -373,13 +386,16 @@ class AppsFragment : Fragment() {
                 rec.note.lowercase().contains(q) ||
                 rec.lastError.lowercase().contains(q)
         }
-        // Sort by importance: Errors -> ? -> Not installed -> Fork -> Auto -> Manual -> Play w/o auto-update -> Normal -> Play/RuStore bottom
+        // Sort strictly by EntryStatus.rank (Errors -> LLM stale -> ? -> Not installed -> LLM update -> Auto -> Manual -> GP! -> OK -> Store -> Excluded)
         val sorted = filtered.sortedWith(
-            compareBy<AppRecord> { it.importanceRank() }
-                .thenBy { it.displayName.lowercase() }
+            compareBy<AppRecord> {
+                val staleDays = app?.settings?.effectiveLlmStaleDays(it) ?: 0
+                it.importanceRank(nowMs, staleDays)
+            }.thenBy { it.displayName.lowercase() }
         )
         adapter.submitList(sorted)
-        b.countLabel.text = "Показано: ${sorted.size} из ${records.size} • потяни вниз для синхронизации и проверки"
+        val exclHint = if (excludedTotal > 0) " (искл.: $excludedTotal)" else ""
+        b.countLabel.text = "Показано: ${sorted.size} из $activeTotal$exclHint • потяни вниз для проверки"
     }
 
     private fun toast(msg: String) {

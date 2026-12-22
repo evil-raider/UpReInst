@@ -21,6 +21,7 @@ import ru.evilraider.upreinst.net.UpdateEngine
 
 class AppsAdapter(
     private val pm: PackageManager,
+    private val llmStaleDaysProvider: (AppRecord) -> Int,
     private val onRowClick: (AppRecord) -> Unit,
     private val onStatusClick: (AppRecord) -> Unit,
     private val onOpenClick: (AppRecord) -> Unit,
@@ -41,7 +42,8 @@ class AppsAdapter(
     inner class VH(private val b: ItemAppRowBinding) : RecyclerView.ViewHolder(b.root) {
         fun bind(rec: AppRecord) {
             val ctx = b.root.context
-            val status = rec.resolveStatus()
+            val nowMs = System.currentTimeMillis()
+            val status = rec.resolveStatus(nowMs, llmStaleDaysProvider(rec))
 
             // Line 1: canonical status prefix (matches sort group) + clean original name
             val prefix = when {
@@ -51,24 +53,36 @@ class AppsAdapter(
                 else -> ""
             }
             b.appName.text = prefix + rec.displayName
+            b.appName.alpha = if (rec.isExcluded) 0.55f else 1f
 
             // Line 2: package name or KernelSU module ID
             b.appPackage.text = rec.packageOrModuleId.ifBlank { rec.sourceType.label }
 
-            // Line 3: error (red), Play no-auto-update + optional note (amber), user note (muted), or manual reason (amber) — hidden if empty
+            // Line 3: error (red), stale LLM (red), Play no-auto-update (amber), user note (muted), or manual reason (amber)
             when {
-                rec.lastError.isNotBlank() -> {
+                rec.lastError.isNotBlank() && !rec.isExcluded -> {
                     b.appNote.visibility = View.VISIBLE
                     b.appNote.text = rec.lastError
                     b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.status_err_text))
                     b.appNote.alpha = 0.9f
                 }
-                rec.isPlayAutoUpdateOff -> {
+                status == EntryStatus.LLM_STALE -> {
+                    b.appNote.visibility = View.VISIBLE
+                    val days = rec.llmDaysSinceUpdate(nowMs)
+                    b.appNote.text = if (rec.note.isNotBlank()) {
+                        "LLM без обновл. ${days}д • ${rec.note}"
+                    } else {
+                        "LLM без обновл. ${days}д"
+                    }
+                    b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.status_err_text))
+                    b.appNote.alpha = 0.95f
+                }
+                rec.isPlayAutoUpdateOff && !rec.isExcluded -> {
                     b.appNote.visibility = View.VISIBLE
                     b.appNote.text = if (rec.note.isNotBlank()) {
-                        "Нет автообн. в Play • ${rec.note}"
+                        "Автообн. в Play выкл. • ${rec.note}"
                     } else {
-                        "Нет автообн. в Play"
+                        "Автообн. в Play выкл."
                     }
                     b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.status_warn_text))
                     b.appNote.alpha = 0.95f
@@ -79,7 +93,7 @@ class AppsAdapter(
                     b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.pill_neutral_text))
                     b.appNote.alpha = 0.85f
                 }
-                rec.manualReason.isNotBlank() && !rec.deferredUntilManualCycle -> {
+                rec.manualReason.isNotBlank() && !rec.deferredUntilManualCycle && !rec.isExcluded -> {
                     b.appNote.visibility = View.VISIBLE
                     b.appNote.text = rec.manualReason
                     b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.status_warn_text))
@@ -103,17 +117,18 @@ class AppsAdapter(
                 b.appIcon.imageTintList = null
             } else {
                 b.appIcon.setImageResource(R.drawable.ic_module)
-                val tint = when (rec.entryType) {
-                    EntryType.KERNELSU_MODULE -> 0xFF7C3AED.toInt()
-                    EntryType.LLM_FORK -> 0xFF0D9488.toInt()
-                    EntryType.APP -> 0xFF1E8E63.toInt()
+                val tint = when {
+                    rec.entryType == EntryType.KERNELSU_MODULE -> 0xFF7C3AED.toInt()
+                    rec.isLlm -> 0xFF0D9488.toInt()
+                    else -> 0xFF1E8E63.toInt()
                 }
                 b.appIcon.imageTintList = ColorStateList.valueOf(tint)
             }
+            b.appIcon.alpha = if (rec.isExcluded) 0.5f else 1f
 
             // Column 1: canonical Status badge (strictly matches sort order & line-1 prefix)
             val (btnText, bgColor, textColor) = when (status) {
-                EntryStatus.ERROR -> Triple(
+                EntryStatus.ERROR, EntryStatus.LLM_STALE -> Triple(
                     status.badgeText,
                     ContextCompat.getColor(ctx, R.color.status_err_bg),
                     ContextCompat.getColor(ctx, R.color.status_err_text)
@@ -128,7 +143,7 @@ class AppsAdapter(
                     ContextCompat.getColor(ctx, R.color.status_err_bg),
                     ContextCompat.getColor(ctx, R.color.status_err_text)
                 )
-                EntryStatus.FORK_UPDATE -> Triple(
+                EntryStatus.LLM_UPDATE -> Triple(
                     status.badgeText,
                     ContextCompat.getColor(ctx, R.color.status_warn_bg),
                     ContextCompat.getColor(ctx, R.color.status_warn_text)
@@ -143,11 +158,20 @@ class AppsAdapter(
                     ContextCompat.getColor(ctx, R.color.status_warn_bg),
                     ContextCompat.getColor(ctx, R.color.status_warn_text)
                 )
-                EntryStatus.OK, EntryStatus.STORE -> Triple(
-                    rec.sourceType.shortCode,
+                EntryStatus.EXCLUDED -> Triple(
+                    status.badgeText,
                     ContextCompat.getColor(ctx, R.color.pill_neutral_bg),
-                    rec.sourceType.colorHex
+                    ContextCompat.getColor(ctx, R.color.pill_neutral_text)
                 )
+                EntryStatus.OK, EntryStatus.STORE -> if (rec.isLlm) {
+                    Triple("LLM", 0x220D9488, 0xFF0F766E.toInt())
+                } else {
+                    Triple(
+                        rec.sourceType.shortCode,
+                        ContextCompat.getColor(ctx, R.color.pill_neutral_bg),
+                        rec.sourceType.colorHex
+                    )
+                }
             }
             b.btnAction.text = btnText
             b.btnAction.backgroundTintList = ColorStateList.valueOf(bgColor)

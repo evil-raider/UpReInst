@@ -54,6 +54,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
     }
 
     private fun runMigrations() {
+        val migV105Done = getKvString("mig_v105_4pda_mods") == "1"
         val current = getAllRecordsInternal()
         var changed = false
         val toDelete = mutableListOf<String>()
@@ -80,10 +81,26 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
             if (cleanedName.isNotBlank() && cleanedName != updated.displayName) {
                 updated = updated.copy(displayName = cleanedName)
             }
-            if ((updated.isLlmFork || updated.upstreamRepo.isNotBlank()) &&
-                updated.entryType != EntryType.LLM_FORK
-            ) {
-                updated = updated.copy(entryType = EntryType.LLM_FORK, isLlmFork = true)
+            if (updated.upstreamRepo.isNotBlank() && !updated.isLlmFork) {
+                updated = updated.copy(isLlmFork = true)
+            }
+            // One-time v1.0.5 migration: mark user's known 4PDA mods as FOUR_PDA (not RuStore/Play/UNKNOWN)
+            if (!migV105Done && rec.id in PresetSeedData.FOUR_PDA_MOD_SEED_IDS) {
+                val hasStoreUrl = updated.sourceUrl.contains("rustore.ru", ignoreCase = true) ||
+                    updated.sourceUrl.contains("play.google.com", ignoreCase = true)
+                val shouldSwitch = updated.sourceType == SourceType.RUSTORE ||
+                    updated.sourceType == SourceType.GOOGLE_PLAY ||
+                    updated.sourceType == SourceType.UNKNOWN ||
+                    updated.sourceType == SourceType.CUSTOM_URL
+                if (shouldSwitch) {
+                    updated = updated.copy(
+                        sourceType = SourceType.FOUR_PDA,
+                        sourceUrl = if (hasStoreUrl) "" else updated.sourceUrl,
+                        latestVersion = if (hasStoreUrl || updated.sourceType == SourceType.RUSTORE) "" else updated.latestVersion,
+                        manualReason = if (updated.manualReason.startsWith("RuStore:", ignoreCase = true)) "" else updated.manualReason,
+                        hasAutoUpdateReady = false
+                    )
+                }
             }
             // If we fixed a seeded package ID, drop any duplicate auto-added `app:<pkg>` ghost row
             if (fixedPkg != null) {
@@ -122,6 +139,24 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 db.endTransaction()
             }
         }
+        if (!migV105Done) {
+            putKvString("mig_v105_4pda_mods", "1")
+        }
+    }
+
+    private fun getKvString(key: String): String? {
+        readableDatabase.rawQuery("SELECT v FROM kv_state WHERE k = ?", arrayOf(key)).use { c ->
+            if (c.moveToFirst()) return c.getString(0)
+        }
+        return null
+    }
+
+    private fun putKvString(key: String, value: String) {
+        val cv = ContentValues().apply {
+            put("k", key)
+            put("v", value)
+        }
+        writableDatabase.insertWithOnConflict("kv_state", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     @Synchronized

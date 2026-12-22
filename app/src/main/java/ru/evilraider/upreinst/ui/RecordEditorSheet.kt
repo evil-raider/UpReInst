@@ -4,7 +4,6 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
@@ -60,17 +59,6 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             requireContext(), android.R.layout.simple_spinner_dropdown_item, policies.map { it.label }
         )
 
-        b.spinnerSourceType.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                val selected = sourceTypes.getOrElse(position) { SourceType.UNKNOWN }
-                b.checkNoPlayAutoUpdate.visibility =
-                    if (selected == SourceType.GOOGLE_PLAY || b.checkNoPlayAutoUpdate.isChecked) View.VISIBLE
-                    else View.GONE
-            }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-        }
-
         if (rec != null) {
             // App title itself is a compact bordered button that opens the record's link
             b.btnSheetTitleOpen.text = rec.displayName + if (rec.effectiveOpenUrl().isNotBlank()) "  ↗" else ""
@@ -87,7 +75,9 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
                 if (rec.installedVersion.isNotBlank()) add("Уст.: ${rec.installedVersion}")
                 if (rec.latestVersion.isNotBlank()) add("Посл.: ${rec.latestVersion}")
                 if (rec.latestUpstreamVersion.isNotBlank()) add("Апстрим: ${rec.latestUpstreamVersion}")
-                if (rec.isPlayAutoUpdateOff) add("Нет автообн. в GPlay")
+                if (rec.isLlm) add("LLM (${rec.llmDaysSinceUpdate()}д без обновл.)")
+                if (rec.isPlayAutoUpdateOff) add("Автообн. в GPlay: выкл.")
+                if (rec.isExcluded) add("Исключено")
                 if (rec.customRule?.enabled == true) add("Правило: вкл.")
                 if (rec.manualReason.isNotBlank()) add("Причина: ${rec.manualReason}")
                 if (rec.lastError.isNotBlank()) add("Ошибка: ${rec.lastError}")
@@ -99,14 +89,14 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             b.spinnerEntryType.setSelection(entryTypes.indexOf(rec.entryType).coerceAtLeast(0))
             b.spinnerSourceType.setSelection(sourceTypes.indexOf(rec.sourceType).coerceAtLeast(0))
             b.spinnerPolicy.setSelection(policies.indexOf(rec.updatePolicy).coerceAtLeast(0))
-            b.checkNoPlayAutoUpdate.isChecked = rec.playAutoUpdateDisabled
-            b.checkNoPlayAutoUpdate.visibility =
-                if (rec.sourceType == SourceType.GOOGLE_PLAY || rec.playAutoUpdateDisabled) View.VISIBLE else View.GONE
+            b.checkIsLlm.isChecked = rec.isLlm
             b.editSourceUrl.setText(rec.sourceUrl)
             b.editBackupUrl.setText(rec.backupSourceUrl)
             b.editUpstreamRepo.setText(rec.upstreamRepo)
             b.editAssetRegex.setText(rec.assetRegex)
             b.editFourPdaKeyword.setText(rec.fourPdaKeyword)
+            b.editFallbackKeyword2.setText(rec.fallbackKeyword2)
+            b.editFallbackKeyword3.setText(rec.fallbackKeyword3)
             b.editNote.setText(rec.note)
 
             if (rec.upstreamRepo.isNotBlank()) {
@@ -183,7 +173,7 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             b.btnSheetCapture.visibility = View.GONE
             b.btnSheetDefer.visibility = View.GONE
             b.btnSheetDelete.visibility = View.GONE
-            b.spinnerSourceType.setSelection(sourceTypes.indexOf(SourceType.GITHUB))
+            b.spinnerSourceType.setSelection(sourceTypes.indexOf(SourceType.FOUR_PDA))
         }
 
         b.btnSheetSave.setOnClickListener {
@@ -214,36 +204,54 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
         val entryType = EntryType.entries.getOrElse(b.spinnerEntryType.selectedItemPosition) { EntryType.APP }
         val sourceType = SourceType.entries.getOrElse(b.spinnerSourceType.selectedItemPosition) { SourceType.UNKNOWN }
         val policy = UpdatePolicy.entries.getOrElse(b.spinnerPolicy.selectedItemPosition) { UpdatePolicy.AUTO }
-        val srcUrl = b.editSourceUrl.text?.toString()?.trim().orEmpty()
+        val rawSrcUrl = b.editSourceUrl.text?.toString()?.trim().orEmpty()
         val backupUrl = b.editBackupUrl.text?.toString()?.trim().orEmpty()
         val upRepo = b.editUpstreamRepo.text?.toString()?.trim().orEmpty()
         val forkRepo = if (sourceType == SourceType.GITHUB) {
-            SourceClients.extractGitHubOwnerRepo(srcUrl).orEmpty()
-        } else base?.forkRepo.orEmpty()
+            SourceClients.extractGitHubOwnerRepo(rawSrcUrl).orEmpty()
+        } else ""
         val pkgId = base?.packageOrModuleId ?: b.editPackage.text?.toString()?.trim().orEmpty()
-        val isFork = entryType == EntryType.LLM_FORK || upRepo.isNotBlank()
-        val sourceFixed = base != null && base.sourceType == SourceType.UNKNOWN && sourceType != SourceType.UNKNOWN
-        val noPlayAuto = sourceType == SourceType.GOOGLE_PLAY && b.checkNoPlayAutoUpdate.isChecked
+        val isLlm = b.checkIsLlm.isChecked || upRepo.isNotBlank()
+        val sourceChanged = base != null && base.sourceType != sourceType
+        val isOldStoreUrl = rawSrcUrl.contains("rustore.ru/catalog/app/", ignoreCase = true) ||
+            rawSrcUrl.contains("play.google.com/store/apps/", ignoreCase = true)
+        val cleanedSrcUrl = if (sourceChanged &&
+            sourceType != SourceType.RUSTORE &&
+            sourceType != SourceType.GOOGLE_PLAY &&
+            isOldStoreUrl
+        ) "" else rawSrcUrl
+        val isExcluded = policy == UpdatePolicy.EXCLUDED
 
         return (base ?: AppRecord(id = id, displayName = "")).copy(
             id = id,
             displayName = b.editName.text?.toString()?.trim().orEmpty(),
             packageOrModuleId = pkgId,
-            entryType = if (isFork) EntryType.LLM_FORK else entryType,
+            entryType = entryType,
             sourceType = sourceType,
-            sourceUrl = srcUrl,
+            sourceUrl = cleanedSrcUrl,
             backupSourceUrl = backupUrl,
-            isLlmFork = isFork,
+            isLlmFork = isLlm,
             forkRepo = forkRepo,
             upstreamRepo = upRepo,
             assetRegex = b.editAssetRegex.text?.toString()?.trim().orEmpty(),
             fourPdaKeyword = b.editFourPdaKeyword.text?.toString()?.trim().orEmpty(),
+            fallbackKeyword2 = b.editFallbackKeyword2.text?.toString()?.trim().orEmpty(),
+            fallbackKeyword3 = b.editFallbackKeyword3.text?.toString()?.trim().orEmpty(),
             updatePolicy = policy,
             note = b.editNote.text?.toString()?.trim().orEmpty(),
             installState = base?.installState ?: InstallState.UNKNOWN,
-            needsManualReview = if (sourceFixed) false else (base?.needsManualReview ?: false),
-            manualReason = if (sourceFixed) "" else base?.manualReason.orEmpty(),
-            playAutoUpdateDisabled = noPlayAuto
+            // Reset stale cached source info when user changes sourceType (e.g. RuStore -> 4PDA)
+            latestVersion = if (sourceChanged) "" else base?.latestVersion.orEmpty(),
+            latestAssetUrl = if (sourceChanged) "" else base?.latestAssetUrl.orEmpty(),
+            latestPostUrl = if (sourceChanged) "" else base?.latestPostUrl.orEmpty(),
+            lastHeadSignature = if (sourceChanged) "" else base?.lastHeadSignature.orEmpty(),
+            hasAutoUpdateReady = if (sourceChanged || isExcluded) false else (base?.hasAutoUpdateReady ?: false),
+            lastError = if (sourceChanged || isExcluded) "" else base?.lastError.orEmpty(),
+            needsManualReview = if (sourceChanged || isExcluded) false else (base?.needsManualReview ?: false),
+            manualReason = if (sourceChanged || isExcluded) "" else base?.manualReason.orEmpty(),
+            playAutoUpdateDisabled = if (sourceType == SourceType.GOOGLE_PLAY) {
+                base?.playAutoUpdateDisabled ?: false
+            } else false
         )
     }
 

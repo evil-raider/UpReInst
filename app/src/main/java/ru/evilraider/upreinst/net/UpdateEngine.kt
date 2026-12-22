@@ -33,7 +33,7 @@ class UpdateEngine(
         get() = File(context.cacheDir, "downloads").apply { mkdirs() }
 
     fun checkRecord(record: AppRecord, persist: Boolean = true): AppRecord {
-        if (record.updatePolicy == UpdatePolicy.FREEZE) {
+        if (record.updatePolicy == UpdatePolicy.FREEZE || record.isExcluded) {
             return record.copy(lastCheckedAtEpochMs = System.currentTimeMillis())
         }
         val now = System.currentTimeMillis()
@@ -69,12 +69,16 @@ class UpdateEngine(
                     }
                     relRes.onSuccess { rel ->
                         forkPublishedAt = rel.publishedAt
+                        val relEpoch = runCatching {
+                            if (rel.publishedAt.isNotBlank()) java.time.Instant.parse(rel.publishedAt).toEpochMilli() else 0L
+                        }.getOrDefault(0L)
                         val isNewer = record.installState != InstallState.INSTALLED ||
                             record.installedVersion.isBlank() ||
                             VersionComparator.isNewer(rel.tag, record.installedVersion)
                         updated = updated.copy(
                             latestVersion = rel.tag,
-                            latestForkVersion = if (record.isLlmFork) rel.tag else updated.latestForkVersion,
+                            latestForkVersion = if (record.isLlm) rel.tag else updated.latestForkVersion,
+                            lastReleaseEpochMs = if (relEpoch > 0L) relEpoch else updated.lastReleaseEpochMs,
                             latestAssetUrl = rel.assetUrl,
                             hasAutoUpdateReady = isNewer && rel.assetUrl.isNotBlank() &&
                                 record.updatePolicy == UpdatePolicy.AUTO,
@@ -315,7 +319,7 @@ class UpdateEngine(
         private const val CHECK_PARALLELISM = 6
 
         fun needsNetworkCheck(record: AppRecord): Boolean {
-            if (record.updatePolicy == UpdatePolicy.FREEZE) return false
+            if (record.updatePolicy == UpdatePolicy.FREEZE || record.isExcluded) return false
             if (record.upstreamRepo.isNotBlank()) return true
             if (record.customRule?.enabled == true &&
                 record.customRule.hasHtmlSelectors() &&

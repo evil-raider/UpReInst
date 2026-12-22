@@ -269,5 +269,70 @@ object RootShell {
         }
     }
 
+    /**
+     * Reads per-app auto-update status from Google Play's localappstate.db via Root.
+     * Returns map of packageName -> true when auto-update is explicitly disabled in Play Store.
+     * Uses Android's built-in SQLiteDatabase (no external `sqlite3` CLI required).
+     */
+    fun readGooglePlayAutoUpdateDisabled(cacheDir: File): Result<Map<String, Boolean>> = runCatching {
+        requireRoot().getOrThrow()
+        val srcDb = "/data/data/com.android.vending/databases/localappstate.db"
+        val tmpDir = File(cacheDir, "gplay_probe").apply { mkdirs() }
+        val dstDb = File(tmpDir, "localappstate.db")
+        val dstWal = File(tmpDir, "localappstate.db-wal")
+        val dstShm = File(tmpDir, "localappstate.db-shm")
+        val uid = android.os.Process.myUid()
+        try {
+            val copyCmd = """
+                if [ ! -f $srcDb ]; then echo "missing" >&2; exit 2; fi
+                cp $srcDb ${quote(dstDb.absolutePath)} && chown $uid:$uid ${quote(dstDb.absolutePath)} && chmod 600 ${quote(dstDb.absolutePath)}
+                [ -f ${srcDb}-wal ] && cp ${srcDb}-wal ${quote(dstWal.absolutePath)} && chown $uid:$uid ${quote(dstWal.absolutePath)} && chmod 600 ${quote(dstWal.absolutePath)} || true
+                [ -f ${srcDb}-shm ] && cp ${srcDb}-shm ${quote(dstShm.absolutePath)} && chown $uid:$uid ${quote(dstShm.absolutePath)} && chmod 600 ${quote(dstShm.absolutePath)} || true
+                exit 0
+            """.trimIndent()
+            val res = exec(copyCmd, timeoutSec = 20)
+            if (!res.isSuccess || !dstDb.exists()) {
+                throw IllegalStateException(res.combined.ifBlank { "Не удалось прочитать БД Google Play" })
+            }
+
+            val result = mutableMapOf<String, Boolean>()
+            android.database.sqlite.SQLiteDatabase.openDatabase(
+                dstDb.absolutePath,
+                null,
+                android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+            ).use { db ->
+                val cols = mutableSetOf<String>()
+                db.rawQuery("PRAGMA table_info(appstate)", null).use { c ->
+                    while (c.moveToNext()) {
+                        cols.add(c.getString(1).lowercase())
+                    }
+                }
+                AppLog.log(TAG, "GPlay appstate cols: ${cols.sorted().joinToString(",")}")
+                val autoCol = when {
+                    "auto_update" in cols -> "auto_update"
+                    "auto_update_flags" in cols -> "auto_update_flags"
+                    else -> throw IllegalStateException("В БД Play нет колонки auto_update")
+                }
+                db.rawQuery("SELECT package_name, $autoCol FROM appstate", null).use { c ->
+                    while (c.moveToNext()) {
+                        val pkg = c.getString(0).orEmpty()
+                        if (pkg.isBlank()) continue
+                        val flag = if (c.isNull(1)) -1 else c.getInt(1)
+                        // In Play Store localappstate.db: auto_update == 1 means disabled per-app
+                        if (autoCol == "auto_update" && flag >= 0) {
+                            result[pkg] = (flag == 1)
+                        }
+                    }
+                }
+            }
+            AppLog.log(TAG, "GPlay auto-update read OK: ${result.size} pkgs, disabled=${result.values.count { it }}")
+            result
+        } finally {
+            dstDb.delete()
+            dstWal.delete()
+            dstShm.delete()
+        }
+    }
+
     private fun quote(s: String): String = "'" + s.replace("'", "'\\''") + "'"
 }

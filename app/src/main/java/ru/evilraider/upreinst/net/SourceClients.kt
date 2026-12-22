@@ -266,13 +266,30 @@ object SourceClients {
         if (customParsed?.error != null) {
             return FourPdaCheckResult(null, null, officialVersionHint, true, "Правило: ${customParsed.error}")
         }
+        val keywords = record.orderedSearchKeywords()
+        var matchedKeyword = ""
         val parsed = if (customParsed != null && (customParsed.version != null || customParsed.downloadUrl != null)) {
             customParsed.version to customParsed.downloadUrl
+        } else if (keywords.isNotEmpty()) {
+            var hit: Pair<String?, String?> = null to null
+            for (kw in keywords) {
+                val attempt = parseFourPdaTopicHtml(html, kw)
+                if (attempt.first != null || attempt.second != null) {
+                    hit = attempt
+                    matchedKeyword = kw
+                    break
+                }
+            }
+            hit
         } else {
-            parseFourPdaTopicHtml(html, record.fourPdaKeyword)
+            parseFourPdaTopicHtml(html, "")
         }
         if (parsed.first == null && parsed.second == null) {
-            val hint = if (cookie.isBlank()) "Нет куки 4PDA (войди в Настройках)" else "По ключу не найдено"
+            val hint = when {
+                cookie.isBlank() -> "Нет куки 4PDA (войди в Настройках)"
+                keywords.isNotEmpty() -> "Не найдено по: ${keywords.joinToString(" / ")}"
+                else -> "По ключу не найдено"
+            }
             return FourPdaCheckResult(null, null, officialVersionHint, true, "4PDA: $hint")
         }
 
@@ -283,16 +300,19 @@ object SourceClients {
             officialVersionHint != null &&
             VersionComparator.isSameVersion(foundVer, officialVersionHint) &&
             cookie.isNotBlank()
+        val kwTag = if (matchedKeyword.isNotBlank() && keywords.size > 1 && matchedKeyword != keywords.first()) {
+            " [$matchedKeyword]"
+        } else ""
 
         val msg = when {
-            isAutoMatch -> "4PDA: мод $foundVer совпадает с офиц. $officialVersionHint"
+            isAutoMatch -> "4PDA$kwTag: мод $foundVer совпадает с офиц. $officialVersionHint"
             foundVer != null && officialVersionHint != null ->
-                "4PDA: мод $foundVer ≠ офиц. $officialVersionHint — проверь вручную"
+                "4PDA$kwTag: мод $foundVer ≠ офиц. $officialVersionHint — проверь вручную"
             foundVer != null && record.installedVersion.isNotBlank() &&
                 VersionComparator.isNewer(foundVer, record.installedVersion) ->
-                "4PDA: найдена $foundVer (уст. ${record.installedVersion})"
-            foundVer != null -> "4PDA: найдена $foundVer"
-            else -> "4PDA: есть ссылка, но версия не распознана"
+                "4PDA$kwTag: найдена $foundVer (уст. ${record.installedVersion})"
+            foundVer != null -> "4PDA$kwTag: найдена $foundVer"
+            else -> "4PDA$kwTag: есть ссылка, но версия не распознана"
         }
         return FourPdaCheckResult(
             foundVersion = foundVer,

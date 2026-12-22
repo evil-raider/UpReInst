@@ -19,248 +19,448 @@
             android:textSize="13sp"
             android:textStyle="bold" />
 
-        <!-- Compact 2-column action grid -->
+        <!-- Compact 2-column action grid with clear names and short captions -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:orientation="horizontal">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnSync"
-                style="@style/Widget.Material3.Button.TonalButton"
+            <LinearLayout
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="Синхр. софт"
-                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
-            android:paddingVertical="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:insetLeft="0dp"
-            android:insetRight="0dp" />
+                android:orientation="vertical">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnCheckAll"
-                style="@style/Widget.Material3.Button.TonalButton"
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSync"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="34dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="0dp"
+                    android:text="Обновить список"
+                    android:textSize="11.5sp"
+                    app:cornerRadius="4dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:alpha="0.62"
+                    android:paddingHorizontal="2dp"
+                    android:text="Считывает софт, KSU-модули и автообн. GPlay"
+                    android:textSize="9.5sp" />
+            </LinearLayout>
+
+            <LinearLayout
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="Проверить всё"
-                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
-            android:paddingVertical="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:insetLeft="0dp"
-            android:insetRight="0dp" />
+                android:orientation="vertical">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnCheckAll"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="34dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="0dp"
+                    android:text="Проверить версии"
+                    android:textSize="11.5sp"
+                    app:cornerRadius="4dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:alpha="0.62"
+                    android:paddingHorizontal="2dp"
+                    android:text="Ищет свежие релизы по сети (кроме исключ.)"
+                    android:textSize="9.5sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="8dp"
             android:orientation="horizontal">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnAutoUpdateNow"
+            <LinearLayout
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="Автообновить"
-                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
-            android:paddingVertical="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:insetLeft="0dp"
-            android:insetRight="0dp" />
+                android:orientation="vertical">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnAddManual"
-                style="@style/Widget.Material3.Button.TonalButton"
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAutoUpdateNow"
+                    android:layout_width="match_parent"
+                    android:layout_height="34dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="0dp"
+                    android:text="Уст. автообновления"
+                    android:textSize="11sp"
+                    app:cornerRadius="4dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:alpha="0.62"
+                    android:paddingHorizontal="2dp"
+                    android:text="Тихо ставит через Root всё с политикой «Авто»"
+                    android:textSize="9.5sp" />
+            </LinearLayout>
+
+            <LinearLayout
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="+ Добавить"
-                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
-            android:paddingVertical="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:insetLeft="0dp"
-            android:insetRight="0dp" />
+                android:orientation="vertical">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAddManual"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="34dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="0dp"
+                    android:text="+ Добавить запись"
+                    android:textSize="11.5sp"
+                    app:cornerRadius="4dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:alpha="0.62"
+                    android:paddingHorizontal="2dp"
+                    android:text="Новая карточка + сразу открыть для снимка"
+                    android:textSize="9.5sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="8dp"
             android:orientation="horizontal">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnStartManualQueue"
-                style="@style/Widget.Material3.Button.OutlinedButton"
+            <LinearLayout
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="Конвейер (руч.)"
-                android:textSize="11.5sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
-            android:paddingVertical="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:insetLeft="0dp"
-            android:insetRight="0dp" />
+                android:orientation="vertical">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnStartFullQueue"
-                style="@style/Widget.Material3.Button.OutlinedButton"
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnStartManualQueue"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="34dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="0dp"
+                    android:text="Очередь проблем"
+                    android:textSize="11.5sp"
+                    app:cornerRadius="4dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:alpha="0.62"
+                    android:paddingHorizontal="2dp"
+                    android:text="Открывает по очереди то, где нужно внимание"
+                    android:textSize="9.5sp" />
+            </LinearLayout>
+
+            <LinearLayout
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="Конвейер (все)"
-                android:textSize="11.5sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
-            android:paddingVertical="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:insetLeft="0dp"
-            android:insetRight="0dp" />
+                android:orientation="vertical">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnStartFullQueue"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="34dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="0dp"
+                    android:text="Очередь всех ручных"
+                    android:textSize="11sp"
+                    app:cornerRadius="4dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:alpha="0.62"
+                    android:paddingHorizontal="2dp"
+                    android:text="Открывает по очереди все ссылки без автоуст."
+                    android:textSize="9.5sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="8dp"
             android:orientation="horizontal">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnBackupNow"
-                style="@style/Widget.Material3.Button.TonalButton"
+            <LinearLayout
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="Бэкап сейчас"
-                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
-            android:paddingVertical="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:insetLeft="0dp"
-            android:insetRight="0dp" />
+                android:orientation="vertical">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnRestoreBackup"
-                style="@style/Widget.Material3.Button.OutlinedButton"
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnBackupNow"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="34dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="0dp"
+                    android:text="Создать бэкап"
+                    android:textSize="11.5sp"
+                    app:cornerRadius="4dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:alpha="0.62"
+                    android:paddingHorizontal="2dp"
+                    android:text="ZIP: база, настройки, лаунчер (+ Google Диск)"
+                    android:textSize="9.5sp" />
+            </LinearLayout>
+
+            <LinearLayout
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="Восстановить"
-                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
-            android:paddingVertical="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:insetLeft="0dp"
-            android:insetRight="0dp" />
+                android:orientation="vertical">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnRestoreBackup"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="34dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="0dp"
+                    android:text="Восстановить ZIP"
+                    android:textSize="11.5sp"
+                    app:cornerRadius="4dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:alpha="0.62"
+                    android:paddingHorizontal="2dp"
+                    android:text="Возвращает базу и настройки из архива/Диска"
+                    android:textSize="9.5sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="8dp"
             android:orientation="horizontal">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnFourPdaLogin"
-                style="@style/Widget.Material3.Button.OutlinedButton"
+            <LinearLayout
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="Вход в 4PDA"
-                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
-            android:paddingVertical="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:insetLeft="0dp"
-            android:insetRight="0dp" />
+                android:orientation="vertical">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnShowLog"
-                style="@style/Widget.Material3.Button.OutlinedButton"
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnFourPdaLogin"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="34dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="0dp"
+                    android:text="Войти в 4PDA"
+                    android:textSize="11.5sp"
+                    app:cornerRadius="4dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:alpha="0.62"
+                    android:paddingHorizontal="2dp"
+                    android:text="Сохраняет куки входа для парсинга и снимков"
+                    android:textSize="9.5sp" />
+            </LinearLayout>
+
+            <LinearLayout
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="Лог работы"
-                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
-            android:paddingVertical="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:insetLeft="0dp"
-            android:insetRight="0dp" />
+                android:orientation="vertical">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnShowLog"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="34dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="0dp"
+                    android:text="Лог событий"
+                    android:textSize="11.5sp"
+                    app:cornerRadius="4dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:alpha="0.62"
+                    android:paddingHorizontal="2dp"
+                    android:text="Журнал проверок, ошибок Root, 4PDA и GPlay"
+                    android:textSize="9.5sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="8dp"
             android:orientation="horizontal">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnImportRules"
-                style="@style/Widget.Material3.Button.TonalButton"
+            <LinearLayout
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:insetLeft="0dp"
-                android:insetTop="0dp"
-                android:insetRight="0dp"
-                android:insetBottom="0dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:paddingHorizontal="6dp"
-                android:paddingVertical="0dp"
-                android:text="Импорт правил"
-                android:textSize="11.5sp"
-                app:cornerRadius="4dp" />
+                android:orientation="vertical">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnExportRules"
-                style="@style/Widget.Material3.Button.OutlinedButton"
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnImportRules"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="34dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="0dp"
+                    android:text="Импорт правил"
+                    android:textSize="11.5sp"
+                    app:cornerRadius="4dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:alpha="0.62"
+                    android:paddingHorizontal="2dp"
+                    android:text="Загружает .json / .zip с правилами поиска модов"
+                    android:textSize="9.5sp" />
+            </LinearLayout>
+
+            <LinearLayout
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:insetLeft="0dp"
-                android:insetTop="0dp"
-                android:insetRight="0dp"
-                android:insetBottom="0dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:paddingHorizontal="6dp"
-                android:paddingVertical="0dp"
-                android:text="Экспорт правил"
-                android:textSize="11.5sp"
-                app:cornerRadius="4dp" />
+                android:orientation="vertical">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnExportRules"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="34dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="0dp"
+                    android:text="Экспорт правил"
+                    android:textSize="11.5sp"
+                    app:cornerRadius="4dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:alpha="0.62"
+                    android:paddingHorizontal="2dp"
+                    android:text="Сохраняет все активные правила в один JSON"
+                    android:textSize="9.5sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <TextView
@@ -395,6 +595,25 @@
             </com.google.android.material.textfield.TextInputLayout>
         </LinearLayout>
 
+        <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:hint="Порог устаревания LLM, дн. (0 = как Авто/Руч.)"
+            app:boxCornerRadiusTopStart="4dp"
+            app:boxCornerRadiusTopEnd="4dp"
+            app:boxCornerRadiusBottomStart="4dp"
+            app:boxCornerRadiusBottomEnd="4dp">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/editLlmStaleDays"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="number"
+                android:textSize="13sp" />
+        </com.google.android.material.textfield.TextInputLayout>
+
         <!-- Lawndesk & Overlay -->
         <TextView
             android:layout_width="match_parent"
@@ -476,13 +695,24 @@
             android:layout_marginTop="6dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:text="Право «Поверх других окон» (для кнопки Пауза)"
-            android:textSize="11.5sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
+            android:text="Право «Поверх других окон»"
+            android:textSize="11.5sp"
+            app:cornerRadius="4dp"
+            android:paddingHorizontal="6dp"
             android:paddingVertical="0dp"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:insetLeft="0dp"
             android:insetRight="0dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:alpha="0.62"
+            android:paddingHorizontal="2dp"
+            android:text="Нужно для плавающей кнопки «Пауза / Стоп» во время очередей"
+            android:textSize="9.5sp" />
 
         <!-- Google Drive OAuth 2.0 -->
         <TextView
@@ -507,10 +737,10 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:hint="OAuth Client ID (...apps.googleusercontent.com)"
-                app:boxCornerRadiusTopStart="4dp"
-                app:boxCornerRadiusTopEnd="4dp"
-                app:boxCornerRadiusBottomStart="4dp"
-                app:boxCornerRadiusBottomEnd="4dp">
+            app:boxCornerRadiusTopStart="4dp"
+            app:boxCornerRadiusTopEnd="4dp"
+            app:boxCornerRadiusBottomStart="4dp"
+            app:boxCornerRadiusBottomEnd="4dp">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/editDriveClientId"
@@ -534,12 +764,14 @@
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:text="Подключить Диск"
-                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
-            android:paddingVertical="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:insetLeft="0dp"
-            android:insetRight="0dp" />
+                android:textSize="12sp"
+                app:cornerRadius="4dp"
+                android:paddingHorizontal="6dp"
+                android:paddingVertical="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:insetLeft="0dp"
+                android:insetRight="0dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnDriveGuide"
@@ -550,13 +782,24 @@
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:text="Инструкция"
-                android:textSize="12sp"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
-            android:paddingVertical="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:insetLeft="0dp"
-            android:insetRight="0dp" />
+                android:textSize="12sp"
+                app:cornerRadius="4dp"
+                android:paddingHorizontal="6dp"
+                android:paddingVertical="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:insetLeft="0dp"
+                android:insetRight="0dp" />
         </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:alpha="0.62"
+            android:paddingHorizontal="2dp"
+            android:text="Выгружает ZIP-бэкапы в папку UpReInst_Backups на Google Диске"
+            android:textSize="9.5sp" />
 
         <!-- Optional GitHub token -->
         <TextView
@@ -573,10 +816,10 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:hint="Токен для повышения лимита API (ghp_...)"
-                app:boxCornerRadiusTopStart="4dp"
-                app:boxCornerRadiusTopEnd="4dp"
-                app:boxCornerRadiusBottomStart="4dp"
-                app:boxCornerRadiusBottomEnd="4dp">
+            app:boxCornerRadiusTopStart="4dp"
+            app:boxCornerRadiusTopEnd="4dp"
+            app:boxCornerRadiusBottomStart="4dp"
+            app:boxCornerRadiusBottomEnd="4dp">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/editGithubToken"
@@ -591,12 +834,23 @@
             android:layout_width="match_parent"
             android:layout_height="34dp"
             android:layout_marginTop="12dp"
-            android:text="Сохранить настройки"     app:cornerRadius="4dp"     android:paddingHorizontal="6dp"
+            android:text="Сохранить настройки"
+            app:cornerRadius="4dp"
+            android:paddingHorizontal="6dp"
             android:paddingVertical="0dp"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:insetLeft="0dp"
             android:insetRight="0dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:alpha="0.62"
+            android:gravity="center"
+            android:text="Применяет поля выше и обновляет фоновое расписание"
+            android:textSize="9.5sp" />
 
         <TextView
             android:id="@+id/versionFooter"

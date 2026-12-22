@@ -208,31 +208,64 @@ class UpReInstUnitTest {
 
     @Test
     fun importanceRankOrdersErrorsFirstAndStoresLast() {
+        val now = 1_800_000_000_000L
         val err = AppRecord("1", "Err", lastError = "boom", sourceType = SourceType.GITHUB)
+        val llmStale = AppRecord(
+            "1b", "StaleLLM", sourceType = SourceType.GITHUB, isLlmFork = true,
+            lastReleaseEpochMs = now - 40L * 86_400_000L
+        )
         val unk = AppRecord("2", "Unk", sourceType = SourceType.UNKNOWN)
         val miss = AppRecord("3", "Miss", sourceType = SourceType.GITHUB, installState = InstallState.NOT_INSTALLED)
-        val fork = AppRecord("4", "Fork", sourceType = SourceType.GITHUB, upstreamUpdateAvailable = true)
+        val llmUp = AppRecord("4", "LlmUp", sourceType = SourceType.GITHUB, isLlmFork = true, upstreamUpdateAvailable = true, lastReleaseEpochMs = now)
         val auto = AppRecord("5", "Auto", sourceType = SourceType.GITHUB, hasAutoUpdateReady = true)
         val manual = AppRecord("6", "Manual", sourceType = SourceType.TELEGRAM, installState = InstallState.INSTALLED, needsManualReview = true)
         val playNoAuto = AppRecord("7", "PlayNoAuto", sourceType = SourceType.GOOGLE_PLAY, installState = InstallState.INSTALLED, playAutoUpdateDisabled = true)
         val normal = AppRecord("8", "Norm", sourceType = SourceType.GITHUB, installState = InstallState.INSTALLED)
         val play = AppRecord("9", "Play", sourceType = SourceType.GOOGLE_PLAY, installState = InstallState.INSTALLED)
         val rs = AppRecord("10", "RS", sourceType = SourceType.RUSTORE, installState = InstallState.INSTALLED)
+        val excluded = AppRecord(
+            "11", "Excl", sourceType = SourceType.GITHUB,
+            updatePolicy = UpdatePolicy.EXCLUDED, lastError = "ignored",
+            installState = InstallState.NOT_INSTALLED
+        )
 
-        assertTrue(err.importanceRank() < unk.importanceRank())
-        assertTrue(unk.importanceRank() < miss.importanceRank())
-        assertTrue(miss.importanceRank() < fork.importanceRank())
-        assertTrue(fork.importanceRank() < auto.importanceRank())
-        assertTrue(auto.importanceRank() < manual.importanceRank())
-        assertTrue(manual.importanceRank() < playNoAuto.importanceRank())
-        assertTrue(playNoAuto.importanceRank() < normal.importanceRank())
-        assertTrue(normal.importanceRank() < play.importanceRank())
-        assertEquals(play.importanceRank(), rs.importanceRank())
+        assertEquals(ru.evilraider.upreinst.data.EntryStatus.LLM_STALE, llmStale.resolveStatus(now, 30))
+        assertEquals(ru.evilraider.upreinst.data.EntryStatus.EXCLUDED, excluded.resolveStatus(now, 30))
+        assertFalse(excluded.shouldAppearInManualQueue())
+        assertFalse(excluded.isEligibleForAutoInstall())
+        assertEquals(ru.evilraider.upreinst.data.ListFilter.EXCLUDED, ru.evilraider.upreinst.data.ListFilter.entries.last())
+
+        assertTrue(err.importanceRank(now, 30) < llmStale.importanceRank(now, 30))
+        assertTrue(llmStale.importanceRank(now, 30) < unk.importanceRank(now, 30))
+        assertTrue(unk.importanceRank(now, 30) < miss.importanceRank(now, 30))
+        assertTrue(miss.importanceRank(now, 30) < llmUp.importanceRank(now, 30))
+        assertTrue(llmUp.importanceRank(now, 30) < auto.importanceRank(now, 30))
+        assertTrue(auto.importanceRank(now, 30) < manual.importanceRank(now, 30))
+        assertTrue(manual.importanceRank(now, 30) < playNoAuto.importanceRank(now, 30))
+        assertTrue(playNoAuto.importanceRank(now, 30) < normal.importanceRank(now, 30))
+        assertTrue(normal.importanceRank(now, 30) < play.importanceRank(now, 30))
+        assertEquals(play.importanceRank(now, 30), rs.importanceRank(now, 30))
+        assertTrue(rs.importanceRank(now, 30) < excluded.importanceRank(now, 30))
 
         assertTrue(playNoAuto.shouldAppearInManualQueue())
         assertFalse(playNoAuto.copy(deferredUntilManualCycle = true).shouldAppearInManualQueue())
         assertFalse(playNoAuto.copy(updatePolicy = UpdatePolicy.FREEZE).shouldAppearInManualQueue())
         assertEquals(playNoAuto, AppRecord.fromJson(playNoAuto.toJson()))
+
+        // Legacy LLM_FORK entryType deserializes cleanly as APP + isLlm == true
+        val legacyJson = org.json.JSONObject("""{"id":"t","displayName":"TickTick","entryType":"LLM_FORK","sourceType":"FOUR_PDA"}""")
+        val migrated = AppRecord.fromJson(legacyJson)
+        assertEquals(ru.evilraider.upreinst.data.EntryType.APP, migrated.entryType)
+        assertTrue(migrated.isLlm)
+
+        // 3 ordered fallback search keywords (skipping blank slots)
+        val kwRec = AppRecord(
+            id = "kw", displayName = "Mod",
+            fourPdaKeyword = "primary",
+            fallbackKeyword2 = "   ",
+            fallbackKeyword3 = "backup3"
+        )
+        assertEquals(listOf("primary", "backup3"), kwRec.orderedSearchKeywords())
 
         // Screenshot regression: NekoBox had both NOT_INSTALLED and hasAutoUpdateReady
         val nekobox = AppRecord(

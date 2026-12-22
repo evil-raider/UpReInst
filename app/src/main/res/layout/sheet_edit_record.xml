@@ -243,13 +243,12 @@
             android:layout_height="38dp" />
 
         <CheckBox
-            android:id="@+id/checkNoPlayAutoUpdate"
+            android:id="@+id/checkIsLlm"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:minHeight="32dp"
-            android:text="Нет автообновления в Google Play"
-            android:textSize="12sp"
-            android:visibility="gone" />
+            android:text="LLM-приложение (личный мод / форк)"
+            android:textSize="12sp" />
 
         <com.google.android.material.textfield.TextInputLayout
             style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
@@ -331,7 +330,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:hint="Ключ поиска (4PDA / TG, напр. котфуций)"
+            android:hint="Ключ поиска 1 (основной — 4PDA / TG)"
             app:boxCornerRadiusBottomEnd="4dp"
             app:boxCornerRadiusBottomStart="4dp"
             app:boxCornerRadiusTopEnd="4dp"
@@ -339,6 +338,42 @@
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/editFourPdaKeyword"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="12.5sp" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:hint="Ключ поиска 2 (фоллбэк, если 1 не найден)"
+            app:boxCornerRadiusBottomEnd="4dp"
+            app:boxCornerRadiusBottomStart="4dp"
+            app:boxCornerRadiusTopEnd="4dp"
+            app:boxCornerRadiusTopStart="4dp">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/editFallbackKeyword2"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="12.5sp" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:hint="Ключ поиска 3 (фоллбэк, если 1–2 не найдены)"
+            app:boxCornerRadiusBottomEnd="4dp"
+            app:boxCornerRadiusBottomStart="4dp"
+            app:boxCornerRadiusTopEnd="4dp"
+            app:boxCornerRadiusTopStart="4dp">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/editFallbackKeyword3"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:textSize="12.5sp" />

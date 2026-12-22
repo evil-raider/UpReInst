@@ -48,6 +48,9 @@ class DeviceSyncManager(
             .toMutableMap()
 
         val installedApps = getInstalledUserApps(pm)
+        val playAutoUpdateOffMap = RootShell.readGooglePlayAutoUpdateDisabled(context.cacheDir)
+            .onFailure { AppLog.log("GPlay", "auto-update probe skipped: ${it.message}") }
+            .getOrDefault(emptyMap())
         val seenAppPkgs = mutableSetOf<String>()
         val idsToDelete = mutableListOf<String>()
         var added = 0
@@ -65,6 +68,7 @@ class DeviceSyncManager(
             val verName = pkgInfo.versionName.orEmpty()
             val verCode = getVersionCode(pkgInfo)
             val detectedSource = detectInstallerSource(pm, pkg)
+            val playAutoOff = playAutoUpdateOffMap[pkg]
             val directMatch = existingByPkg[pkg] ?: existingByPkgLower[pkg.lowercase()]
             val seedMatch = if (directMatch == null && labelKey.length >= 4) {
                 unmatchedSeedsByName.entries.firstOrNull { (k, rec) ->
@@ -90,17 +94,27 @@ class DeviceSyncManager(
                 val upgradedSource = if (existing.sourceType == SourceType.UNKNOWN &&
                     detectedSource != SourceType.UNKNOWN
                 ) detectedSource else existing.sourceType
-                val upgradedUrl = if (existing.sourceUrl.isBlank() && upgradedSource != SourceType.UNKNOWN) {
+                val upgradedUrl = if (existing.sourceUrl.isBlank() &&
+                    (upgradedSource == SourceType.GOOGLE_PLAY || upgradedSource == SourceType.RUSTORE)
+                ) {
                     buildStoreUrl(upgradedSource, pkg)
                 } else existing.sourceUrl
                 val resolvedUnknown = existing.sourceType == SourceType.UNKNOWN &&
                     upgradedSource != SourceType.UNKNOWN
+                val nextPlayAutoOff = if (upgradedSource == SourceType.GOOGLE_PLAY && playAutoOff != null) {
+                    playAutoOff
+                } else if (upgradedSource != SourceType.GOOGLE_PLAY) {
+                    false
+                } else {
+                    existing.playAutoUpdateDisabled
+                }
                 val changed = existing.packageOrModuleId != pkg ||
                     existing.installedVersion != verName ||
                     existing.installedVersionCode != verCode ||
                     existing.installState != InstallState.INSTALLED ||
                     existing.sourceType != upgradedSource ||
-                    existing.sourceUrl != upgradedUrl
+                    existing.sourceUrl != upgradedUrl ||
+                    existing.playAutoUpdateDisabled != nextPlayAutoOff
 
                 if (changed) {
                     val rec = existing.copy(
@@ -111,35 +125,36 @@ class DeviceSyncManager(
                         installState = InstallState.INSTALLED,
                         sourceType = upgradedSource,
                         sourceUrl = upgradedUrl,
+                        playAutoUpdateDisabled = nextPlayAutoOff,
                         hasAutoUpdateReady = if (existing.latestVersion.isNotBlank() &&
                             ru.evilraider.upreinst.util.VersionComparator.isNewer(existing.latestVersion, verName)
                         ) existing.hasAutoUpdateReady else false,
-                        needsManualReview = if (resolvedUnknown) false else existing.needsManualReview,
-                        manualReason = if (resolvedUnknown || existing.manualReason == "Не установлено") "" else existing.manualReason,
+                        needsManualReview = if (existing.isExcluded || resolvedUnknown) false else existing.needsManualReview,
+                        manualReason = if (existing.isExcluded || resolvedUnknown || existing.manualReason == "Не установлено") "" else existing.manualReason,
                         lastUpdatedAtEpochMs = System.currentTimeMillis()
                     )
                     toUpsert.add(rec)
                     updated++
                 }
             } else {
-                // New app — add automatically and silently!
-                val url = buildStoreUrl(detectedSource, pkg)
-                val isUnknown = detectedSource == SourceType.UNKNOWN
+                // Default unknown-installer apps to 4PDA mod per user workflow
+                val finalSource = if (detectedSource == SourceType.UNKNOWN) SourceType.FOUR_PDA else detectedSource
+                val url = buildStoreUrl(finalSource, pkg)
+                val isModDefault = finalSource == SourceType.FOUR_PDA
                 val newRec = AppRecord(
                     id = "app:$pkg",
                     displayName = label,
                     packageOrModuleId = pkg,
                     entryType = EntryType.APP,
-                    sourceType = detectedSource,
+                    sourceType = finalSource,
                     sourceUrl = url,
-                    updatePolicy = if (detectedSource == SourceType.GOOGLE_PLAY || detectedSource == SourceType.RUSTORE) {
-                        UpdatePolicy.MANUAL
-                    } else UpdatePolicy.MANUAL,
+                    updatePolicy = UpdatePolicy.MANUAL,
                     installedVersion = verName,
                     installedVersionCode = verCode,
                     installState = InstallState.INSTALLED,
-                    needsManualReview = isUnknown,
-                    manualReason = if (isUnknown) "Неизвестный источник — укажи ссылку" else "",
+                    playAutoUpdateDisabled = finalSource == SourceType.GOOGLE_PLAY && (playAutoOff == true),
+                    needsManualReview = isModDefault,
+                    manualReason = if (isModDefault) "Мод (4PDA) — укажи тему" else "",
                     addedAtEpochMs = System.currentTimeMillis(),
                     lastUpdatedAtEpochMs = System.currentTimeMillis()
                 )
@@ -170,12 +185,12 @@ class DeviceSyncManager(
                 toUpsert.add(
                     existing.copy(
                         installState = InstallState.NOT_INSTALLED,
-                        needsManualReview = true,
-                        manualReason = "Не установлено",
+                        needsManualReview = if (existing.isExcluded) false else true,
+                        manualReason = if (existing.isExcluded) "" else "Не установлено",
                         hasAutoUpdateReady = false
                     )
                 )
-                notInstalled++
+                if (!existing.isExcluded) notInstalled++
             }
         }
 
@@ -287,27 +302,28 @@ class DeviceSyncManager(
             )
             AppLog.log("PkgEvent", "Updated $pkg -> $verName ($newSource)")
         } else {
-            // Add silently to DB; known store keeps silent, unknown waits for manual cycle
-            val isUnknown = detected == SourceType.UNKNOWN
+            // Default unknown-installer apps to 4PDA mod per user workflow
+            val finalSource = if (detected == SourceType.UNKNOWN) SourceType.FOUR_PDA else detected
+            val isModDefault = finalSource == SourceType.FOUR_PDA
             db.upsert(
                 AppRecord(
                     id = "app:$pkg",
                     displayName = label,
                     packageOrModuleId = pkg,
                     entryType = EntryType.APP,
-                    sourceType = detected,
-                    sourceUrl = buildStoreUrl(detected, pkg),
+                    sourceType = finalSource,
+                    sourceUrl = buildStoreUrl(finalSource, pkg),
                     updatePolicy = UpdatePolicy.MANUAL,
                     installedVersion = verName,
                     installedVersionCode = verCode,
                     installState = InstallState.INSTALLED,
-                    needsManualReview = isUnknown,
-                    manualReason = if (isUnknown) "Неизвестный источник — укажи ссылку" else "",
+                    needsManualReview = isModDefault,
+                    manualReason = if (isModDefault) "Мод (4PDA) — укажи тему" else "",
                     addedAtEpochMs = System.currentTimeMillis(),
                     lastUpdatedAtEpochMs = System.currentTimeMillis()
                 )
             )
-            AppLog.log("PkgEvent", "Auto-added $pkg ($detected)")
+            AppLog.log("PkgEvent", "Auto-added $pkg ($finalSource)")
         }
     }
 
@@ -316,8 +332,8 @@ class DeviceSyncManager(
         db.upsert(
             existing.copy(
                 installState = InstallState.NOT_INSTALLED,
-                needsManualReview = true,
-                manualReason = "Не установлено",
+                needsManualReview = if (existing.isExcluded) false else true,
+                manualReason = if (existing.isExcluded) "" else "Не установлено",
                 hasAutoUpdateReady = false
             )
         )

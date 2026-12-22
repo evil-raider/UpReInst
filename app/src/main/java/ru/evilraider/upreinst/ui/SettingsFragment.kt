@@ -217,6 +217,7 @@ class SettingsFragment : Fragment() {
         b.switchAutoBackup.isChecked = s.autoBackupEnabled
         b.editAutoDays.setText(s.autoUpdateIntervalDays.toString())
         b.editManualDays.setText(s.manualReviewIntervalDays.toString())
+        b.editLlmStaleDays.setText(s.llmStaleDays.toString())
         b.editBackupDays.setText(s.backupIntervalDays.toString())
         b.editKeepCount.setText(s.backupKeepCount.toString())
         b.switchIncludeLawndesk.isChecked = s.backupIncludeLawndesk
@@ -246,13 +247,16 @@ class SettingsFragment : Fragment() {
     private fun refreshSummary(app: UpReInstApp) {
         val s = app.settings
         fun fmt(ts: Long) = if (ts > 0L) dateFmt.format(Date(ts)) else "—"
+        val all = app.db.getAllRecords()
         val localCount = BackupManager(app, app.db, s).listLocalBackups().size
-        val ruleCount = app.db.getAllRecords().count { it.customRule?.enabled == true }
+        val ruleCount = all.count { it.customRule?.enabled == true }
+        val excludedCount = all.count { it.isExcluded }
+        val llmInfo = if (s.llmStaleDays > 0) "${s.llmStaleDays}д" else "авто ${s.autoUpdateIntervalDays}д / руч. ${s.manualReviewIntervalDays}д"
         b.statusSummary.text =
             "Автообн.: ${fmt(s.lastAutoUpdateEpochMs)} • Ручн.: ${fmt(s.lastManualNotifyEpochMs)}\n" +
             "Бэкап: ${fmt(s.lastBackupEpochMs)} (лок. $localCount/${s.backupKeepCount}) • Drive: ${fmt(s.lastDriveBackupEpochMs)}\n" +
-            "4PDA куки: ${if (s.fourPdaCookie.isNotBlank()) "сохранены" else "нет"} • Правила: $ruleCount • ABI: ${s.preferredAbi}\n" +
-            "Overlay: ${if (app.queueManager.canDrawOverlays()) "OK" else "нет права"}"
+            "4PDA куки: ${if (s.fourPdaCookie.isNotBlank()) "сохранены" else "нет"} • Правила: $ruleCount • Исключ.: $excludedCount\n" +
+            "Порог LLM: $llmInfo • ABI: ${s.preferredAbi} • Overlay: ${if (app.queueManager.canDrawOverlays()) "OK" else "нет права"}"
         b.driveStatusText.text = if (s.isDriveConnected()) {
             "Подключён: ${s.driveConnectedEmail.ifBlank { "OAuth OK" }}"
         } else {
@@ -270,6 +274,7 @@ class SettingsFragment : Fragment() {
         s.autoBackupEnabled = b.switchAutoBackup.isChecked
         s.autoUpdateIntervalDays = b.editAutoDays.text?.toString()?.toIntOrNull() ?: 14
         s.manualReviewIntervalDays = b.editManualDays.text?.toString()?.toIntOrNull() ?: 30
+        s.llmStaleDays = b.editLlmStaleDays.text?.toString()?.toIntOrNull() ?: 0
         s.backupIntervalDays = b.editBackupDays.text?.toString()?.toIntOrNull() ?: 14
         s.backupKeepCount = b.editKeepCount.text?.toString()?.toIntOrNull() ?: 12
         s.backupIncludeLawndesk = b.switchIncludeLawndesk.isChecked

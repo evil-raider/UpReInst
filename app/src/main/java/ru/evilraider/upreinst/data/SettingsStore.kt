@@ -31,6 +31,16 @@ class SettingsStore(context: Context) {
         get() = prefs.getInt(K_MANUAL_REVIEW_DAYS, 30).coerceIn(1, 365)
         set(value) = prefs.edit().putInt(K_MANUAL_REVIEW_DAYS, value.coerceIn(1, 365)).apply()
 
+    /** 0 = use autoUpdateIntervalDays (for AUTO) or manualReviewIntervalDays (for MANUAL). */
+    var llmStaleDays: Int
+        get() = prefs.getInt(K_LLM_STALE_DAYS, 0).coerceIn(0, 365)
+        set(value) = prefs.edit().putInt(K_LLM_STALE_DAYS, value.coerceIn(0, 365)).apply()
+
+    fun effectiveLlmStaleDays(record: AppRecord): Int =
+        if (llmStaleDays > 0) llmStaleDays
+        else if (record.updatePolicy == UpdatePolicy.AUTO) autoUpdateIntervalDays
+        else manualReviewIntervalDays
+
     var backupIntervalDays: Int
         get() = prefs.getInt(K_BACKUP_DAYS, 14).coerceIn(1, 180)
         set(value) = prefs.edit().putInt(K_BACKUP_DAYS, value.coerceIn(1, 180)).apply()
@@ -136,6 +146,7 @@ class SettingsStore(context: Context) {
         put("wifiOnlyAutoUpdate", wifiOnlyAutoUpdate)
         put("autoUpdateIntervalDays", autoUpdateIntervalDays)
         put("manualReviewIntervalDays", manualReviewIntervalDays)
+        put("llmStaleDays", llmStaleDays)
         put("backupIntervalDays", backupIntervalDays)
         put("backupKeepCount", backupKeepCount)
         put("backupIncludeLawndesk", backupIncludeLawndesk)
@@ -153,6 +164,7 @@ class SettingsStore(context: Context) {
         if (obj.has("wifiOnlyAutoUpdate")) wifiOnlyAutoUpdate = obj.optBoolean("wifiOnlyAutoUpdate", true)
         if (obj.has("autoUpdateIntervalDays")) autoUpdateIntervalDays = obj.optInt("autoUpdateIntervalDays", 14)
         if (obj.has("manualReviewIntervalDays")) manualReviewIntervalDays = obj.optInt("manualReviewIntervalDays", 30)
+        if (obj.has("llmStaleDays")) llmStaleDays = obj.optInt("llmStaleDays", 0)
         if (obj.has("backupIntervalDays")) backupIntervalDays = obj.optInt("backupIntervalDays", 14)
         if (obj.has("backupKeepCount")) backupKeepCount = obj.optInt("backupKeepCount", 12)
         if (obj.has("backupIncludeLawndesk")) backupIncludeLawndesk = obj.optBoolean("backupIncludeLawndesk", true)
@@ -175,6 +187,7 @@ class SettingsStore(context: Context) {
         private const val K_WIFI_ONLY = "wifi_only"
         private const val K_AUTO_UPDATE_DAYS = "auto_update_days"
         private const val K_MANUAL_REVIEW_DAYS = "manual_review_days"
+        private const val K_LLM_STALE_DAYS = "llm_stale_days"
         private const val K_BACKUP_DAYS = "backup_days"
         private const val K_BACKUP_KEEP_COUNT = "backup_keep_count"
         private const val K_BACKUP_LAWNDESK = "backup_lawndesk"
