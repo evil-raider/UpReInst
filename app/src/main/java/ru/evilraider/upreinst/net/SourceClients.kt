@@ -251,7 +251,7 @@ object SourceClients {
     fun checkFourPda(
         record: AppRecord,
         cookie: String,
-        officialVersionHint: String?
+        officialVersionHint: String? = null
     ): FourPdaCheckResult {
         val topicUrl = record.effectiveOpenUrl()
         if (topicUrl.isBlank()) {
@@ -309,19 +309,15 @@ object SourceClients {
 
         val foundVer = parsed.first
         val dlUrl = parsed.second
-        val isAutoMatch = foundVer != null &&
+        val isAutoReady = foundVer != null &&
             dlUrl != null &&
-            officialVersionHint != null &&
-            VersionComparator.isSameVersion(foundVer, officialVersionHint) &&
-            cookie.isNotBlank()
+            cookie.isNotBlank() &&
+            (officialVersionHint == null || VersionComparator.isSameVersion(foundVer, officialVersionHint))
         val kwTag = if (matchedKeyword.isNotBlank() && keywords.size > 1 && matchedKeyword != keywords.first()) {
             " [$matchedKeyword]"
         } else ""
 
         val msg = when {
-            isAutoMatch -> "4PDA$kwTag: мод $foundVer совпадает с офиц. $officialVersionHint"
-            foundVer != null && officialVersionHint != null ->
-                "4PDA$kwTag: мод $foundVer ≠ офиц. $officialVersionHint — проверь вручную"
             foundVer != null && record.installedVersion.isNotBlank() &&
                 VersionComparator.isNewer(foundVer, record.installedVersion) ->
                 "4PDA$kwTag: найдена $foundVer (уст. ${record.installedVersion})"
@@ -332,7 +328,7 @@ object SourceClients {
             foundVersion = foundVer,
             downloadUrl = dlUrl,
             officialVersion = officialVersionHint,
-            requiresManual = !isAutoMatch,
+            requiresManual = !isAutoReady,
             message = msg
         )
     }

@@ -25,70 +25,70 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:background="@drawable/bg_status_pill"
-                android:paddingHorizontal="7dp"
+                android:paddingHorizontal="5dp"
                 android:paddingVertical="3dp"
-                android:text="Root …"
-                android:textSize="11.5sp"
+                android:text="Root"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/pillErrors"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
+                android:layout_marginStart="2dp"
                 android:background="@drawable/bg_status_pill"
-                android:paddingHorizontal="7dp"
+                android:paddingHorizontal="5dp"
                 android:paddingVertical="3dp"
                 android:text="Сбой: 0"
-                android:textSize="11.5sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/pillAuto"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
+                android:layout_marginStart="2dp"
                 android:background="@drawable/bg_status_pill"
-                android:paddingHorizontal="7dp"
+                android:paddingHorizontal="5dp"
                 android:paddingVertical="3dp"
                 android:text="Авто: 0"
-                android:textSize="11.5sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/pillManual"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
+                android:layout_marginStart="2dp"
                 android:background="@drawable/bg_status_pill"
-                android:paddingHorizontal="7dp"
+                android:paddingHorizontal="5dp"
                 android:paddingVertical="3dp"
                 android:text="Руч.: 0"
-                android:textSize="11.5sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/pillNotInstalled"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
+                android:layout_marginStart="2dp"
                 android:background="@drawable/bg_status_pill"
-                android:paddingHorizontal="7dp"
+                android:paddingHorizontal="5dp"
                 android:paddingVertical="3dp"
                 android:text="Не уст.: 0"
-                android:textSize="11.5sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/pillBackup"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
+                android:layout_marginStart="2dp"
                 android:background="@drawable/bg_status_pill"
-                android:paddingHorizontal="7dp"
+                android:paddingHorizontal="5dp"
                 android:paddingVertical="3dp"
                 android:text="Бэкап: —"
-                android:textSize="11.5sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </HorizontalScrollView>

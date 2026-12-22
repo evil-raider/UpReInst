@@ -5,4 +5,5 @@
     <string name="tab_settings">Настройки</string>
     <string name="search_hint">Поиск: имя или пакет</string>
     <string name="title_4pda_login">Вход в 4PDA</string>
+    <string name="prompt_source_type">Источник обновлений</string>
 </resources>

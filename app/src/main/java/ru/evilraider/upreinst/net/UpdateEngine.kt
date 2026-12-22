@@ -153,18 +153,21 @@ class UpdateEngine(
             }
 
             SourceType.FOUR_PDA -> {
-                val officialHint = if (record.packageOrModuleId.isNotBlank()) {
-                    SourceClients.fetchRuStoreVersion(record.packageOrModuleId).getOrNull()
-                        ?: record.installedVersion.takeIf { it.isNotBlank() }
-                } else record.installedVersion.takeIf { it.isNotBlank() }
-                val res = SourceClients.checkFourPda(record, settings.fourPdaCookie, officialHint)
+                val res = SourceClients.checkFourPda(record, settings.fourPdaCookie)
+                val foundVer = res.foundVersion.orEmpty()
+                val isNewer = foundVer.isNotBlank() && (
+                    record.installState != InstallState.INSTALLED ||
+                        record.installedVersion.isBlank() ||
+                        VersionComparator.isNewer(foundVer, record.installedVersion)
+                    )
                 updated = updated.copy(
-                    latestVersion = res.foundVersion.orEmpty().ifBlank { updated.latestVersion },
+                    latestVersion = foundVer.ifBlank { updated.latestVersion },
                     latestAssetUrl = res.downloadUrl.orEmpty(),
-                    hasAutoUpdateReady = !res.requiresManual && !res.downloadUrl.isNullOrBlank() &&
+                    hasAutoUpdateReady = !res.requiresManual && isNewer && !res.downloadUrl.isNullOrBlank() &&
                         record.updatePolicy == UpdatePolicy.AUTO,
-                    needsManualReview = res.requiresManual,
-                    manualReason = res.message
+                    needsManualReview = res.requiresManual || (isNewer && record.updatePolicy == UpdatePolicy.MANUAL),
+                    manualReason = if (res.requiresManual || isNewer) res.message else "",
+                    lastError = ""
                 )
             }
 

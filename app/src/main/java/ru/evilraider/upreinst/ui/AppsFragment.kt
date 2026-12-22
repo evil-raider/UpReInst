@@ -275,7 +275,7 @@ class AppsFragment : Fragment() {
             val ok = withContext(Dispatchers.IO) { RootShell.isRootAvailable() }
             if (_binding != null) {
                 val ctx = requireContext()
-                b.pillRoot.text = if (ok) "Root OK" else "Root НЕТ"
+                b.pillRoot.text = "Root"
                 b.pillRoot.backgroundTintList = ColorStateList.valueOf(
                     ContextCompat.getColor(ctx, if (ok) R.color.status_ok_bg else R.color.status_err_bg)
                 )
