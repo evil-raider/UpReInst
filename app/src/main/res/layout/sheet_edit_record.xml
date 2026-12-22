@@ -306,13 +306,13 @@
                 android:textSize="12.5sp" />
         </com.google.android.material.textfield.TextInputLayout>
 
-        <!-- Full-width Regex & Keyword fields -->
+        <!-- Unified search/regex fields (priority 1 -> 2 -> 3) -->
         <com.google.android.material.textfield.TextInputLayout
             style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:hint="Regex файла 1 (GitHub / KSU — основной)"
+            android:hint="Поиск / regex 1 (основной: GH / 4PDA / TG)"
             app:boxCornerRadiusBottomEnd="4dp"
             app:boxCornerRadiusBottomStart="4dp"
             app:boxCornerRadiusTopEnd="4dp"
@@ -330,7 +330,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:hint="Regex файла 2 (фоллбэк, если 1 не совпал)"
+            android:hint="Поиск / regex 2 (фоллбэк, если 1 не найден)"
             app:boxCornerRadiusBottomEnd="4dp"
             app:boxCornerRadiusBottomStart="4dp"
             app:boxCornerRadiusTopEnd="4dp"
@@ -348,7 +348,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:hint="Regex файла 3 (фоллбэк, если 1–2 не совпали)"
+            android:hint="Поиск / regex 3 (фоллбэк, если 1–2 не найдены)"
             app:boxCornerRadiusBottomEnd="4dp"
             app:boxCornerRadiusBottomStart="4dp"
             app:boxCornerRadiusTopEnd="4dp"
@@ -356,60 +356,6 @@
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/editAssetRegex3"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textSize="12.5sp" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <com.google.android.material.textfield.TextInputLayout
-            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:hint="Ключ поиска 1 (основной — 4PDA / TG)"
-            app:boxCornerRadiusBottomEnd="4dp"
-            app:boxCornerRadiusBottomStart="4dp"
-            app:boxCornerRadiusTopEnd="4dp"
-            app:boxCornerRadiusTopStart="4dp">
-
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/editFourPdaKeyword"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textSize="12.5sp" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <com.google.android.material.textfield.TextInputLayout
-            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:hint="Ключ поиска 2 (фоллбэк, если 1 не найден)"
-            app:boxCornerRadiusBottomEnd="4dp"
-            app:boxCornerRadiusBottomStart="4dp"
-            app:boxCornerRadiusTopEnd="4dp"
-            app:boxCornerRadiusTopStart="4dp">
-
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/editFallbackKeyword2"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textSize="12.5sp" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <com.google.android.material.textfield.TextInputLayout
-            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:hint="Ключ поиска 3 (фоллбэк, если 1–2 не найдены)"
-            app:boxCornerRadiusBottomEnd="4dp"
-            app:boxCornerRadiusBottomStart="4dp"
-            app:boxCornerRadiusTopEnd="4dp"
-            app:boxCornerRadiusTopStart="4dp">
-
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/editFallbackKeyword3"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:textSize="12.5sp" />

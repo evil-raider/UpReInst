@@ -114,7 +114,7 @@ object PresetSeedData {
                 entryType = EntryType.APP,
                 sourceType = SourceType.FOUR_PDA,
                 sourceUrl = "",
-                fourPdaKeyword = "котфуций",
+                assetRegex = "котфуций",
                 updatePolicy = UpdatePolicy.AUTO,
                 note = "Мод котфуций; укажи ссылку на тему 4PDA",
                 needsManualReview = true,
@@ -128,7 +128,7 @@ object PresetSeedData {
                 entryType = EntryType.APP,
                 sourceType = SourceType.FOUR_PDA,
                 sourceUrl = "https://4pda.to/forum/index.php?showtopic=256287&st=23760#entry139436147",
-                fourPdaKeyword = "Touchpal_Android15_mod",
+                assetRegex = "Touchpal_Android15_mod",
                 updatePolicy = UpdatePolicy.MANUAL,
                 note = "Touchpal_Android15_mod_15",
                 addedAtEpochMs = now

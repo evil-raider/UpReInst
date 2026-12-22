@@ -96,9 +96,6 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             b.editAssetRegex.setText(rec.assetRegex)
             b.editAssetRegex2.setText(rec.assetRegex2)
             b.editAssetRegex3.setText(rec.assetRegex3)
-            b.editFourPdaKeyword.setText(rec.fourPdaKeyword)
-            b.editFallbackKeyword2.setText(rec.fallbackKeyword2)
-            b.editFallbackKeyword3.setText(rec.fallbackKeyword3)
             b.editNote.setText(rec.note)
 
             if (rec.upstreamRepo.isNotBlank()) {
@@ -238,9 +235,6 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             assetRegex = b.editAssetRegex.text?.toString()?.trim().orEmpty(),
             assetRegex2 = b.editAssetRegex2.text?.toString()?.trim().orEmpty(),
             assetRegex3 = b.editAssetRegex3.text?.toString()?.trim().orEmpty(),
-            fourPdaKeyword = b.editFourPdaKeyword.text?.toString()?.trim().orEmpty(),
-            fallbackKeyword2 = b.editFallbackKeyword2.text?.toString()?.trim().orEmpty(),
-            fallbackKeyword3 = b.editFallbackKeyword3.text?.toString()?.trim().orEmpty(),
             updatePolicy = policy,
             note = b.editNote.text?.toString()?.trim().orEmpty(),
             installState = base?.installState ?: InstallState.UNKNOWN,

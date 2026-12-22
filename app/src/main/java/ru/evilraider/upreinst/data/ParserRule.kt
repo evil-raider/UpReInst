@@ -29,9 +29,6 @@ data class ParserRule(
     val assetRegex: String = "",
     val assetRegex2: String = "",
     val assetRegex3: String = "",
-    val fourPdaKeyword: String = "",
-    val fallbackKeyword2: String = "",
-    val fallbackKeyword3: String = "",
     val scopeKeyword: String = "",
     val scopeBeforeChars: Int = 600,
     val scopeAfterChars: Int = 4000,
@@ -42,8 +39,8 @@ data class ParserRule(
     val enabled: Boolean = true,
     val note: String = ""
 ) {
-    fun orderedScopeKeywords(): List<String> =
-        listOf(scopeKeyword, fourPdaKeyword, fallbackKeyword2, fallbackKeyword3)
+    fun orderedSearchPatterns(): List<String> =
+        listOf(scopeKeyword, assetRegex, assetRegex2, assetRegex3)
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .distinct()
@@ -52,7 +49,7 @@ data class ParserRule(
         versionRegex.isNotBlank() ||
             downloadUrlRegex.isNotBlank() ||
             postUrlRegex.isNotBlank() ||
-            orderedScopeKeywords().isNotEmpty()
+            orderedSearchPatterns().isNotEmpty()
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("schemaVersion", schemaVersion)
@@ -68,9 +65,6 @@ data class ParserRule(
         put("assetRegex", assetRegex)
         put("assetRegex2", assetRegex2)
         put("assetRegex3", assetRegex3)
-        put("fourPdaKeyword", fourPdaKeyword)
-        put("fallbackKeyword2", fallbackKeyword2)
-        put("fallbackKeyword3", fallbackKeyword3)
         put("scopeKeyword", scopeKeyword)
         put("scopeBeforeChars", scopeBeforeChars)
         put("scopeAfterChars", scopeAfterChars)
@@ -89,6 +83,14 @@ data class ParserRule(
             val rawSource = obj.optString("sourceType").trim()
             val rawEntry = obj.optString("entryType").trim()
             val rawPolicy = obj.optString("updatePolicy").trim()
+            val merged = listOf(
+                obj.optString("assetRegex"),
+                obj.optString("assetRegex2"),
+                obj.optString("assetRegex3"),
+                obj.optString("fourPdaKeyword"),
+                obj.optString("fallbackKeyword2"),
+                obj.optString("fallbackKeyword3")
+            ).map { it.trim() }.filter { it.isNotBlank() }.distinct()
             return ParserRule(
                 schemaVersion = obj.optInt("schemaVersion", SCHEMA_VERSION),
                 targetRecordId = obj.optString("targetRecordId").trim(),
@@ -100,12 +102,9 @@ data class ParserRule(
                 sourceUrl = obj.optString("sourceUrl").trim(),
                 backupSourceUrl = obj.optString("backupSourceUrl").trim(),
                 upstreamRepo = obj.optString("upstreamRepo").trim(),
-                assetRegex = obj.optString("assetRegex").trim(),
-                assetRegex2 = obj.optString("assetRegex2").trim(),
-                assetRegex3 = obj.optString("assetRegex3").trim(),
-                fourPdaKeyword = obj.optString("fourPdaKeyword").trim(),
-                fallbackKeyword2 = obj.optString("fallbackKeyword2").trim(),
-                fallbackKeyword3 = obj.optString("fallbackKeyword3").trim(),
+                assetRegex = merged.getOrElse(0) { "" },
+                assetRegex2 = merged.getOrElse(1) { "" },
+                assetRegex3 = merged.getOrElse(2) { "" },
                 scopeKeyword = obj.optString("scopeKeyword").trim(),
                 scopeBeforeChars = obj.optInt("scopeBeforeChars", 600).coerceIn(0, 50_000),
                 scopeAfterChars = obj.optInt("scopeAfterChars", 4000).coerceIn(100, 200_000),
@@ -147,20 +146,38 @@ object RuleEngine {
     )
     private val TG_LINK_REGEX = Regex("""https?://t\.me/[A-Za-z0-9_+]+(?:/\d+)?""", RegexOption.IGNORE_CASE)
 
+    /** Matches [pattern] as case-insensitive Regex, falling back to literal substring search. */
+    fun findPatternIndex(text: String, pattern: String): Int {
+        if (pattern.isBlank()) return -1
+        val rxHit = runCatching {
+            Regex(pattern, RegexOption.IGNORE_CASE).find(text)?.range?.first
+        }.getOrNull()
+        if (rxHit != null && rxHit >= 0) return rxHit
+        return text.indexOf(pattern, ignoreCase = true)
+    }
+
+    /** Matches [pattern] against a short string (e.g. filename) as Regex, falling back to literal contains. */
+    fun matchesPattern(text: String, pattern: String): Boolean {
+        if (pattern.isBlank()) return false
+        val rx = runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }.getOrNull()
+        if (rx != null && rx.containsMatchIn(text)) return true
+        return text.contains(pattern, ignoreCase = true)
+    }
+
     fun applyHtmlRule(html: String, baseUrl: String, rule: ParserRule): RuleParseResult {
         if (html.isBlank()) return RuleParseResult(null, null, null, "Пустой HTML")
 
-        val keywords = rule.orderedScopeKeywords()
-        if (keywords.isEmpty()) {
+        val patterns = rule.orderedSearchPatterns()
+        if (patterns.isEmpty()) {
             val full = html.take(200_000)
             return applyInWindow(full, full, baseUrl, rule)
         }
 
         var lastNoMatchErr: String? = null
-        for (keyword in keywords) {
-            val idx = html.indexOf(keyword, ignoreCase = true)
+        for (pattern in patterns) {
+            val idx = findPatternIndex(html, pattern)
             if (idx < 0) {
-                lastNoMatchErr = "Ключ «$keyword» не найден"
+                lastNoMatchErr = "Ключ «$pattern» не найден"
                 continue
             }
             val start = (idx - rule.scopeBeforeChars).coerceAtLeast(0)
@@ -172,11 +189,11 @@ object RuleEngine {
             if (attempt.version != null || attempt.downloadUrl != null || attempt.postUrl != null) {
                 return attempt
             }
-            lastNoMatchErr = "По ключу «$keyword» совпадений нет"
+            lastNoMatchErr = "По ключу «$pattern» совпадений нет"
         }
         return RuleParseResult(
             null, null, null,
-            if (keywords.size > 1) "Не найдено по: ${keywords.joinToString(" / ")}" else lastNoMatchErr
+            if (patterns.size > 1) "Не найдено по: ${patterns.joinToString(" / ")}" else lastNoMatchErr
         )
     }
 
@@ -304,10 +321,7 @@ object RulePackManager {
             assetRegex = record.assetRegex,
             assetRegex2 = record.assetRegex2,
             assetRegex3 = record.assetRegex3,
-            fourPdaKeyword = record.fourPdaKeyword,
-            fallbackKeyword2 = record.fallbackKeyword2,
-            fallbackKeyword3 = record.fallbackKeyword3,
-            scopeKeyword = record.fourPdaKeyword,
+            scopeKeyword = "",
             charset = if (capturedUrl.contains("4pda.to", ignoreCase = true)) "windows-1251" else "utf-8",
             enabled = true,
             note = record.note
@@ -416,9 +430,6 @@ object RulePackManager {
                     assetRegex = rule.assetRegex.ifBlank { match.assetRegex },
                     assetRegex2 = rule.assetRegex2.ifBlank { match.assetRegex2 },
                     assetRegex3 = rule.assetRegex3.ifBlank { match.assetRegex3 },
-                    fourPdaKeyword = rule.fourPdaKeyword.ifBlank { match.fourPdaKeyword },
-                    fallbackKeyword2 = rule.fallbackKeyword2.ifBlank { match.fallbackKeyword2 },
-                    fallbackKeyword3 = rule.fallbackKeyword3.ifBlank { match.fallbackKeyword3 },
                     note = rule.note.ifBlank { match.note },
                     customRule = rule,
                     lastError = "",
@@ -452,9 +463,6 @@ object RulePackManager {
                     assetRegex = rule.assetRegex,
                     assetRegex2 = rule.assetRegex2,
                     assetRegex3 = rule.assetRegex3,
-                    fourPdaKeyword = rule.fourPdaKeyword,
-                    fallbackKeyword2 = rule.fallbackKeyword2,
-                    fallbackKeyword3 = rule.fallbackKeyword3,
                     updatePolicy = rule.updatePolicy ?: UpdatePolicy.MANUAL,
                     note = rule.note,
                     customRule = rule

@@ -93,9 +93,6 @@ data class AppRecord(
     val assetRegex: String = "",
     val assetRegex2: String = "",
     val assetRegex3: String = "",
-    val fourPdaKeyword: String = "",
-    val fallbackKeyword2: String = "",
-    val fallbackKeyword3: String = "",
     val updatePolicy: UpdatePolicy = UpdatePolicy.AUTO,
     val note: String = "",
     val installedVersion: String = "",
@@ -134,13 +131,13 @@ data class AppRecord(
     val isPlayAutoUpdateOff: Boolean
         get() = sourceType == SourceType.GOOGLE_PLAY && playAutoUpdateDisabled
 
-    fun orderedAssetRegexes(): List<String> =
+    /**
+     * Unified ordered search/filter patterns (priority 1 -> 2 -> 3).
+     * Used as regex (with literal substring fallback) for GitHub/KSU assets,
+     * 4PDA/HTML post lookup, and Telegram query terms.
+     */
+    fun orderedSearchPatterns(): List<String> =
         listOf(assetRegex, assetRegex2, assetRegex3)
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-
-    fun orderedSearchKeywords(): List<String> =
-        listOf(fourPdaKeyword, fallbackKeyword2, fallbackKeyword3)
             .map { it.trim() }
             .filter { it.isNotBlank() }
 
@@ -242,9 +239,6 @@ data class AppRecord(
         put("assetRegex", assetRegex)
         put("assetRegex2", assetRegex2)
         put("assetRegex3", assetRegex3)
-        put("fourPdaKeyword", fourPdaKeyword)
-        put("fallbackKeyword2", fallbackKeyword2)
-        put("fallbackKeyword3", fallbackKeyword3)
         put("updatePolicy", updatePolicy.name)
         put("note", note)
         put("installedVersion", installedVersion)
@@ -282,6 +276,14 @@ data class AppRecord(
             val parsedRule = obj.optJSONObject("customRule")?.let {
                 runCatching { ParserRule.fromJson(it) }.getOrNull()
             }
+            val mergedPatterns = listOf(
+                obj.optString("assetRegex"),
+                obj.optString("assetRegex2"),
+                obj.optString("assetRegex3"),
+                obj.optString("fourPdaKeyword"),
+                obj.optString("fallbackKeyword2"),
+                obj.optString("fallbackKeyword3")
+            ).map { it.trim() }.filter { it.isNotBlank() }.distinct()
             return AppRecord(
                 id = obj.optString("id"),
                 displayName = obj.optString("displayName"),
@@ -296,12 +298,9 @@ data class AppRecord(
                 isLlmFork = isLlm,
                 forkRepo = obj.optString("forkRepo"),
                 upstreamRepo = obj.optString("upstreamRepo"),
-                assetRegex = obj.optString("assetRegex"),
-                assetRegex2 = obj.optString("assetRegex2"),
-                assetRegex3 = obj.optString("assetRegex3"),
-                fourPdaKeyword = obj.optString("fourPdaKeyword"),
-                fallbackKeyword2 = obj.optString("fallbackKeyword2"),
-                fallbackKeyword3 = obj.optString("fallbackKeyword3"),
+                assetRegex = mergedPatterns.getOrElse(0) { "" },
+                assetRegex2 = mergedPatterns.getOrElse(1) { "" },
+                assetRegex3 = mergedPatterns.getOrElse(2) { "" },
                 updatePolicy = UpdatePolicy.fromName(obj.optString("updatePolicy")),
                 note = obj.optString("note"),
                 installedVersion = obj.optString("installedVersion"),

@@ -147,11 +147,10 @@ object SourceClients {
         val extFiltered = items.filter { it.second.endsWith(wantExt, ignoreCase = true) }
             .ifEmpty { items }
 
-        // 1. Ordered user regex filters (priority 1 -> 2 -> 3)
+        // 1. Ordered user search/regex filters (priority 1 -> 2 -> 3), regex with literal fallback
         for (pattern in assetRegexes) {
             if (pattern.isBlank()) continue
-            val regex = runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }.getOrNull() ?: continue
-            val regexMatched = extFiltered.filter { regex.containsMatchIn(it.second) }
+            val regexMatched = extFiltered.filter { RuleEngine.matchesPattern(it.second, pattern) }
             if (regexMatched.isNotEmpty()) {
                 return pickByAbiAndRelease(regexMatched, preferredAbi)
             }
@@ -281,7 +280,7 @@ object SourceClients {
         if (customParsed?.error != null) {
             return FourPdaCheckResult(null, null, officialVersionHint, true, "Правило: ${customParsed.error}")
         }
-        val keywords = record.orderedSearchKeywords()
+        val keywords = record.orderedSearchPatterns()
         var matchedKeyword = ""
         val parsed = if (customParsed != null && (customParsed.version != null || customParsed.downloadUrl != null)) {
             customParsed.version to customParsed.downloadUrl
@@ -349,7 +348,7 @@ object SourceClients {
 
     /**
      * Pure parser function (JVM-testable) for 4PDA topic HTML.
-     * Searches around [keyword] for a version string and attachment URL.
+     * Searches around [keyword] (regex with literal fallback) for a version string and attachment URL.
      */
     fun parseFourPdaTopicHtml(html: String, keyword: String): Pair<String?, String?> {
         val dlRegex = Regex(
@@ -359,7 +358,7 @@ object SourceClients {
         val afterRegion: String
         val aroundRegion: String
         if (keyword.isNotBlank()) {
-            val idx = html.indexOf(keyword, ignoreCase = true)
+            val idx = RuleEngine.findPatternIndex(html, keyword)
             if (idx >= 0) {
                 val end = (idx + 3500).coerceAtMost(html.length)
                 val start = (idx - 600).coerceAtLeast(0)

@@ -76,7 +76,7 @@ object TelegramChannelParser {
 
     fun buildQueryTerms(record: AppRecord): List<String> {
         val rawCandidates = mutableListOf<String>()
-        rawCandidates.addAll(record.orderedSearchKeywords())
+        rawCandidates.addAll(record.orderedSearchPatterns())
         // Strip parenthetical channel/modder tags like "Ozon (BlackViperMod)" -> "Ozon"
         val cleanName = record.displayName.replace(Regex("""\([^)]*\)"""), " ").trim()
         if (cleanName.isNotBlank()) rawCandidates.add(cleanName)

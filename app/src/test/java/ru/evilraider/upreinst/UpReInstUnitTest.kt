@@ -258,14 +258,21 @@ class UpReInstUnitTest {
         assertEquals(ru.evilraider.upreinst.data.EntryType.APP, migrated.entryType)
         assertTrue(migrated.isLlm)
 
-        // 3 ordered fallback search keywords (skipping blank slots)
+        // 3 unified ordered search/regex patterns (skipping blank slots)
         val kwRec = AppRecord(
             id = "kw", displayName = "Mod",
-            fourPdaKeyword = "primary",
-            fallbackKeyword2 = "   ",
-            fallbackKeyword3 = "backup3"
+            assetRegex = "primary",
+            assetRegex2 = "   ",
+            assetRegex3 = "backup3"
         )
-        assertEquals(listOf("primary", "backup3"), kwRec.orderedSearchKeywords())
+        assertEquals(listOf("primary", "backup3"), kwRec.orderedSearchPatterns())
+
+        // Legacy fourPdaKeyword/fallbackKeyword2/3 migrate cleanly into assetRegex 1..3
+        val legacyKwJson = org.json.JSONObject(
+            """{"id":"op","displayName":"Opera","sourceType":"FOUR_PDA","fourPdaKeyword":"котфуций","fallbackKeyword3":"backup"}"""
+        )
+        val migratedKw = AppRecord.fromJson(legacyKwJson)
+        assertEquals(listOf("котфуций", "backup"), migratedKw.orderedSearchPatterns())
 
         // Screenshot regression: NekoBox had both NOT_INSTALLED and hasAutoUpdateReady
         val nekobox = AppRecord(
@@ -370,15 +377,12 @@ class UpReInstUnitTest {
         assertEquals(1, zipRules.size)
         assertEquals("seed:opera_mod", zipRules[0].targetRecordId)
 
-        // RuleEngine keyword fallback: keyword 1 missing -> falls back to keyword 2
+        // RuleEngine unified pattern fallback: slot 1 missing -> falls back to slot 2
         val fallbackRule = rule.copy(
             scopeKeyword = "",
-            fourPdaKeyword = "missing_mod",
-            fallbackKeyword2 = "котфуций",
-            fallbackKeyword3 = "third_mod",
-            assetRegex = "nonexistent",
-            assetRegex2 = "standard",
-            assetRegex3 = "foss"
+            assetRegex = "missing_mod",
+            assetRegex2 = "котфуций",
+            assetRegex3 = "third_mod"
         )
         val fbParsed = ru.evilraider.upreinst.data.RuleEngine.applyHtmlRule(
             sampleHtml,
@@ -389,6 +393,10 @@ class UpReInstUnitTest {
         assertEquals("88.1.4600", fbParsed.version)
         assertEquals("https://4pda.to/forum/dl/post/555/Opera_88.1.4600_mod.apk", fbParsed.downloadUrl)
         assertEquals(fallbackRule, ru.evilraider.upreinst.data.ParserRule.fromJson(fallbackRule.toJson()))
+
+        // Literal fallback when pattern contains unescaped regex metacharacters
+        assertTrue(ru.evilraider.upreinst.data.RuleEngine.matchesPattern("App-v1.0 (mod).apk", "v1.0 (mod"))
+        assertTrue(ru.evilraider.upreinst.data.RuleEngine.findPatternIndex("Build v1.0 (mod) link", "v1.0 (mod") >= 0)
 
         // GitHub assetRegex fallback 1 -> 2 -> 3
         val assets = org.json.JSONArray()
