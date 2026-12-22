@@ -352,7 +352,7 @@ class DeviceSyncManager(
                     record.copy(
                         displayName = record.displayName.ifBlank { mod.name.ifBlank { mod.id } },
                         installedVersion = mod.version,
-                        installedVersionCode = mod.versionCode.toLongOrNull() ?: 0L,
+                        installedVersionCode = mod.versionCode,
                         installState = InstallState.INSTALLED,
                         manualReason = if (record.manualReason == "Не установлено") "" else record.manualReason
                     )
@@ -384,7 +384,8 @@ class DeviceSyncManager(
                     buildStoreUrl(upgradedSource, targetId)
                 } else record.sourceUrl
                 val nextPlayAutoOff = if (upgradedSource == SourceType.GOOGLE_PLAY) {
-                    RootShell.readPlayAutoUpdateMap().getOrNull()?.get(targetId) ?: record.playAutoUpdateDisabled
+                    RootShell.readGooglePlayAutoUpdateDisabled(context.cacheDir).getOrNull()?.get(targetId)
+                        ?: record.playAutoUpdateDisabled
                 } else {
                     false
                 }

@@ -359,7 +359,7 @@ class UpdateEngine(
             return when (record.sourceType) {
                 SourceType.GITHUB -> {
                     if (record.forkRepo.isBlank() &&
-                        SourceClients.parseGitHubRepo(record.effectiveOpenUrl()) == null &&
+                        SourceClients.extractGitHubOwnerRepo(record.effectiveOpenUrl()) == null &&
                         record.upstreamRepo.isBlank()
                     ) "Укажи GitHub-репозиторий в ссылке" else null
                 }
@@ -428,14 +428,14 @@ class UpdateEngine(
                 )
             } else {
                 val err = res.exceptionOrNull()?.message ?: "Ошибка установки через Root"
-                FullCycleResult(db.getRecord(checked.id) ?: checked, success = false, installed = false, message = err)
+                FullCycleResult(db.getById(checked.id) ?: checked, success = false, installed = false, message = err)
             }
         }
 
         if (needsInstall && !hasFile) {
             val msg = when {
-                checked.upstreamUpdateAvailable && checked.upstreamVersion.isNotBlank() ->
-                    "Есть апстрим ${checked.upstreamVersion}, файл не найден"
+                checked.upstreamUpdateAvailable && checked.latestUpstreamVersion.isNotBlank() ->
+                    "Есть апстрим ${checked.latestUpstreamVersion}, файл не найден"
                 checked.latestVersion.isNotBlank() ->
                     "Найдено ${checked.latestVersion}, но нет прямой ссылки на файл"
                 else ->
@@ -444,12 +444,12 @@ class UpdateEngine(
             return FullCycleResult(checked, success = true, installed = false, message = msg)
         }
 
-        if (checked.upstreamUpdateAvailable && checked.upstreamVersion.isNotBlank()) {
+        if (checked.upstreamUpdateAvailable && checked.latestUpstreamVersion.isNotBlank()) {
             return FullCycleResult(
                 checked,
                 success = true,
                 installed = false,
-                message = "Апстрим ${checked.upstreamVersion} новее (${checked.installedVersion.ifBlank { "?" }})"
+                message = "Апстрим ${checked.latestUpstreamVersion} новее (${checked.installedVersion.ifBlank { "?" }})"
             )
         }
 
