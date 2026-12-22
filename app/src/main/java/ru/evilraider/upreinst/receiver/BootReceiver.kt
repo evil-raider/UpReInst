@@ -13,8 +13,8 @@ class BootReceiver : BroadcastReceiver() {
         ) {
             val app = context.applicationContext as? UpReInstApp ?: return
             WorkScheduler.scheduleAll(app, app.settings)
-            // Keep paused or active reinstall queue alive across device reboots!
-            app.queueManager.ensureOverlaySynced()
+            // Keep paused or active reinstall queue alive across device reboots without crashing on Android 15 FGS limits
+            runCatching { app.queueManager.ensureOverlaySynced() }
         }
     }
 }

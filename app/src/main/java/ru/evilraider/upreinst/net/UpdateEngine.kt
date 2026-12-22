@@ -84,6 +84,7 @@ class UpdateEngine(
                         val isNewer = record.installState != InstallState.INSTALLED ||
                             record.installedVersion.isBlank() ||
                             VersionComparator.isNewer(rel.tag, record.installedVersion)
+                        val filterMissing = record.orderedSearchPatterns().isNotEmpty() && rel.assetUrl.isBlank()
                         updated = updated.copy(
                             latestVersion = rel.tag,
                             latestForkVersion = if (record.isLlm) rel.tag else updated.latestForkVersion,
@@ -91,12 +92,14 @@ class UpdateEngine(
                             latestAssetUrl = rel.assetUrl,
                             hasAutoUpdateReady = isNewer && rel.assetUrl.isNotBlank() &&
                                 record.updatePolicy == UpdatePolicy.AUTO,
-                            needsManualReview = if (isNewer && record.updatePolicy == UpdatePolicy.MANUAL) {
-                                true
-                            } else if (!isNewer && record.lastError.isBlank() && !record.upstreamUpdateAvailable) {
-                                false
-                            } else updated.needsManualReview,
+                            needsManualReview = when {
+                                filterMissing -> true
+                                isNewer && record.updatePolicy == UpdatePolicy.MANUAL -> true
+                                !isNewer && record.lastError.isBlank() && !record.upstreamUpdateAvailable -> false
+                                else -> updated.needsManualReview
+                            },
                             manualReason = when {
+                                filterMissing -> "GitHub ${rel.tag}: файл не совпал с фильтром (${record.orderedSearchPatterns().joinToString(" / ")})"
                                 isNewer && record.updatePolicy == UpdatePolicy.MANUAL -> "GitHub: ${rel.tag}"
                                 !isNewer -> ""
                                 else -> updated.manualReason
@@ -110,8 +113,12 @@ class UpdateEngine(
             }
 
             SourceType.KERNELSU_REPO -> {
-                val gh = SourceClients.resolveKernelSuRepoUrl(record.effectiveOpenUrl()).getOrNull()
-                if (!gh.isNullOrBlank()) {
+                val ghRes = SourceClients.resolveKernelSuRepoUrl(record.effectiveOpenUrl())
+                val gh = ghRes.getOrNull()
+                if (gh.isNullOrBlank()) {
+                    val errMsg = ghRes.exceptionOrNull()?.message ?: "не найден GitHub-репозиторий для модуля"
+                    updated = updated.copy(lastError = "KernelSU Repo: $errMsg")
+                } else {
                     val relRes = SourceClients.fetchGitHubLatestRelease(
                         ownerRepo = gh,
                         entryType = EntryType.KERNELSU_MODULE,
@@ -126,7 +133,10 @@ class UpdateEngine(
                         updated = updated.copy(
                             latestVersion = rel.tag,
                             latestAssetUrl = rel.assetUrl,
-                            hasAutoUpdateReady = isNewer && rel.assetUrl.isNotBlank(),
+                            hasAutoUpdateReady = isNewer && rel.assetUrl.isNotBlank() &&
+                                record.updatePolicy == UpdatePolicy.AUTO,
+                            needsManualReview = if (isNewer && record.updatePolicy == UpdatePolicy.MANUAL) true else false,
+                            manualReason = if (isNewer && record.updatePolicy == UpdatePolicy.MANUAL) "KernelSU: ${rel.tag}" else "",
                             lastError = ""
                         )
                     }.onFailure { err ->
@@ -136,18 +146,47 @@ class UpdateEngine(
             }
 
             SourceType.RUSTORE -> {
-                if (record.packageOrModuleId.isNotBlank()) {
-                    SourceClients.fetchRuStoreVersion(record.packageOrModuleId).onSuccess { ver ->
-                        val isNewer = record.installedVersion.isBlank() ||
+                val pkg = record.packageOrModuleId.ifBlank {
+                    record.effectiveOpenUrl().substringAfter("/app/").substringBefore("?").substringBefore("/")
+                }
+                if (pkg.isBlank()) {
+                    updated = updated.copy(lastError = "RuStore: не указан packageName")
+                } else {
+                    SourceClients.fetchRuStoreInfo(pkg).onSuccess { info ->
+                        val ver = info.versionName
+                        val isNewer = record.installState != InstallState.INSTALLED ||
+                            record.installedVersion.isBlank() ||
                             VersionComparator.isNewer(ver, record.installedVersion)
+                        var dlUrl = ""
+                        if (isNewer && info.appId > 0L && record.updatePolicy == UpdatePolicy.AUTO) {
+                            SourceClients.fetchRuStoreDownloadUrl(info.appId)
+                                .onSuccess { dlUrl = it }
+                                .onFailure { AppLog.log("RuStore", "dl link $pkg: ${it.message}") }
+                        }
                         updated = updated.copy(
                             latestVersion = ver,
-                            needsManualReview = isNewer || updated.needsManualReview,
-                            manualReason = if (isNewer) "RuStore: $ver (уст. ${record.installedVersion})" else updated.manualReason,
+                            latestAssetUrl = dlUrl.ifBlank { if (!isNewer) "" else updated.latestAssetUrl },
+                            lastReleaseEpochMs = if (info.updatedAtEpochMs > 0L) info.updatedAtEpochMs else updated.lastReleaseEpochMs,
+                            hasAutoUpdateReady = isNewer && record.updatePolicy == UpdatePolicy.AUTO &&
+                                (dlUrl.isNotBlank() || info.appId > 0L),
+                            needsManualReview = when {
+                                isNewer && record.updatePolicy == UpdatePolicy.MANUAL -> true
+                                !isNewer || record.updatePolicy == UpdatePolicy.STORE_AUTO -> false
+                                else -> updated.needsManualReview
+                            },
+                            manualReason = when {
+                                isNewer && record.updatePolicy == UpdatePolicy.MANUAL ->
+                                    "RuStore: $ver (уст. ${record.installedVersion})"
+                                isNewer && record.updatePolicy == UpdatePolicy.AUTO && dlUrl.isBlank() ->
+                                    "RuStore: $ver (ссылка получится при установке)"
+                                !isNewer || record.updatePolicy == UpdatePolicy.STORE_AUTO -> ""
+                                else -> updated.manualReason
+                            },
                             lastError = ""
                         )
-                    }.onFailure {
-                        AppLog.log("RuStore", "${record.packageOrModuleId}: ${it.message}")
+                    }.onFailure { err ->
+                        AppLog.log("RuStore", "$pkg: ${err.message}")
+                        updated = updated.copy(lastError = "RuStore: ${err.message}")
                     }
                 }
             }
@@ -174,10 +213,11 @@ class UpdateEngine(
             SourceType.DIRECT_APK -> {
                 val url = record.effectiveOpenUrl()
                 if (url.isNotBlank()) {
-                    SourceClients.fetchDirectHeadSignature(url).onSuccess { sig ->
-                        val changed = record.lastHeadSignature.isNotBlank() && record.lastHeadSignature != sig
+                    SourceClients.fetchDirectHeadInfo(url).onSuccess { info ->
+                        val changed = record.lastHeadSignature.isNotBlank() && record.lastHeadSignature != info.signature
                         updated = updated.copy(
-                            lastHeadSignature = sig,
+                            lastHeadSignature = info.signature,
+                            lastReleaseEpochMs = if (info.lastModifiedEpochMs > 0L) info.lastModifiedEpochMs else updated.lastReleaseEpochMs,
                             latestAssetUrl = url,
                             hasAutoUpdateReady = changed && record.updatePolicy == UpdatePolicy.AUTO,
                             lastError = ""
@@ -252,35 +292,83 @@ class UpdateEngine(
             }
         }
 
-        // Check LLM fork upstream repo independently!
-        if (record.upstreamRepo.isNotBlank()) {
-            val upSlug = SourceClients.extractGitHubOwnerRepo(record.upstreamRepo)
-            if (upSlug != null) {
-                SourceClients.fetchGitHubLatestRelease(
-                    ownerRepo = upSlug,
-                    entryType = record.entryType,
-                    assetRegex = "",
-                    githubToken = settings.githubToken
-                ).onSuccess { upRel ->
-                    val baseline = updated.latestForkVersion
-                        .ifBlank { updated.latestVersion }
-                        .ifBlank { updated.installedVersion }
-                    val upNewer = VersionComparator.isUpstreamNewer(
-                        upstreamTag = upRel.tag,
-                        forkTag = baseline,
-                        upstreamPublishedAt = upRel.publishedAt,
-                        forkPublishedAt = forkPublishedAt
-                    )
-                    updated = updated.copy(
-                        latestUpstreamVersion = upRel.tag,
-                        upstreamUpdateAvailable = upNewer,
-                        needsManualReview = if (upNewer) true else updated.needsManualReview,
-                        manualReason = if (upNewer) {
-                            "Апстрим ${upRel.tag} > форк ${baseline.ifBlank { "?" }}"
-                        } else updated.manualReason
-                    )
-                }.onFailure {
-                    AppLog.log("Upstream", "$upSlug: ${it.message}")
+        // Check LLM upstream independently (supports GitHub repo, Google Play URL/play:pkg, and Direct APK URL)
+        val rawUpstream = record.upstreamRepo.trim()
+        if (rawUpstream.isNotBlank()) {
+            val baseEpoch = updated.effectiveLastUpdateEpochMs()
+            val forkDateIso = forkPublishedAt.ifBlank {
+                if (baseEpoch > 0L) java.time.Instant.ofEpochMilli(baseEpoch).toString() else ""
+            }
+            val upGhSlug = SourceClients.extractGitHubOwnerRepo(rawUpstream)
+            when {
+                rawUpstream.startsWith("play:", ignoreCase = true) ||
+                    rawUpstream.contains("play.google.com/store/apps/", ignoreCase = true) -> {
+                    val pkg = if (rawUpstream.startsWith("play:", ignoreCase = true)) {
+                        rawUpstream.substringAfter(":").trim()
+                    } else {
+                        runCatching { android.net.Uri.parse(rawUpstream).getQueryParameter("id").orEmpty() }
+                            .getOrDefault(record.packageOrModuleId)
+                    }
+                    if (pkg.isNotBlank()) {
+                        SourceClients.probeGooglePlay(pkg).onSuccess { playInfo ->
+                            val upNewer = playInfo.updatedAtEpochMs > 0L &&
+                                baseEpoch > 0L &&
+                                playInfo.updatedAtEpochMs > baseEpoch + 86_400_000L
+                            updated = updated.copy(
+                                latestUpstreamVersion = playInfo.updatedLabel.ifBlank { updated.latestUpstreamVersion },
+                                upstreamUpdateAvailable = upNewer,
+                                needsManualReview = if (upNewer) true else updated.needsManualReview,
+                                manualReason = if (upNewer) {
+                                    "Апстрим Play обновлён: ${playInfo.updatedLabel}"
+                                } else updated.manualReason
+                            )
+                        }.onFailure { AppLog.log("UpstreamPlay", "$pkg: ${it.message}") }
+                    }
+                }
+                upGhSlug != null -> {
+                    SourceClients.fetchGitHubLatestRelease(
+                        ownerRepo = upGhSlug,
+                        entryType = record.entryType,
+                        assetRegex = "",
+                        githubToken = settings.githubToken
+                    ).onSuccess { upRel ->
+                        val baseline = updated.latestForkVersion
+                            .ifBlank { updated.latestVersion }
+                            .ifBlank { updated.installedVersion }
+                        val upNewer = VersionComparator.isUpstreamNewer(
+                            upstreamTag = upRel.tag,
+                            forkTag = baseline,
+                            upstreamPublishedAt = upRel.publishedAt,
+                            forkPublishedAt = forkDateIso
+                        )
+                        updated = updated.copy(
+                            latestUpstreamVersion = upRel.tag,
+                            upstreamUpdateAvailable = upNewer,
+                            needsManualReview = if (upNewer) true else updated.needsManualReview,
+                            manualReason = if (upNewer) {
+                                "Апстрим ${upRel.tag} > форк ${baseline.ifBlank { "?" }}"
+                            } else updated.manualReason
+                        )
+                    }.onFailure {
+                        AppLog.log("Upstream", "$upGhSlug: ${it.message}")
+                    }
+                }
+                rawUpstream.startsWith("http://", ignoreCase = true) ||
+                    rawUpstream.startsWith("https://", ignoreCase = true) -> {
+                    SourceClients.fetchDirectHeadInfo(rawUpstream).onSuccess { head ->
+                        val upNewer = head.lastModifiedEpochMs > 0L &&
+                            baseEpoch > 0L &&
+                            head.lastModifiedEpochMs > baseEpoch + 86_400_000L
+                        val label = if (head.lastModifiedEpochMs > 0L) {
+                            java.time.Instant.ofEpochMilli(head.lastModifiedEpochMs).toString().take(10)
+                        } else ""
+                        updated = updated.copy(
+                            latestUpstreamVersion = label.ifBlank { updated.latestUpstreamVersion },
+                            upstreamUpdateAvailable = upNewer,
+                            needsManualReview = if (upNewer) true else updated.needsManualReview,
+                            manualReason = if (upNewer) "Апстрим файл обновлён: $label" else updated.manualReason
+                        )
+                    }.onFailure { AppLog.log("UpstreamUrl", "$rawUpstream: ${it.message}") }
                 }
             }
         }
@@ -293,18 +381,25 @@ class UpdateEngine(
         val all = db.getAllRecords()
         val checkable = all.filter { needsNetworkCheck(it) }
         val skipped = all.filterNot { needsNetworkCheck(it) }
-        if (checkable.isEmpty()) {
-            onProgress?.invoke(0, 0)
-            return all
-        }
+        val updatedResults = checkBatch(checkable, onProgress)
+        return updatedResults + skipped
+    }
 
-        val total = checkable.size
+    private fun checkBatch(
+        records: List<AppRecord>,
+        onProgress: ((done: Int, total: Int) -> Unit)? = null
+    ): List<AppRecord> {
+        if (records.isEmpty()) {
+            onProgress?.invoke(0, 0)
+            return emptyList()
+        }
+        val total = records.size
         val done = AtomicInteger(0)
         onProgress?.invoke(0, total)
 
         val pool = Executors.newFixedThreadPool(CHECK_PARALLELISM)
         val updatedResults = try {
-            val futures: List<Future<AppRecord>> = checkable.map { rec ->
+            val futures: List<Future<AppRecord>> = records.map { rec ->
                 pool.submit<AppRecord> {
                     val res = runCatching { checkRecord(rec, persist = false) }
                         .getOrElse { err -> rec.copy(lastError = err.message ?: "Ошибка проверки") }
@@ -315,7 +410,7 @@ class UpdateEngine(
             }
             futures.mapIndexed { idx, f ->
                 runCatching { f.get() }.getOrElse { err ->
-                    checkable[idx].copy(lastError = err.message ?: "Ошибка проверки")
+                    records[idx].copy(lastError = err.message ?: "Ошибка проверки")
                 }
             }
         } finally {
@@ -325,7 +420,7 @@ class UpdateEngine(
         if (updatedResults.isNotEmpty()) {
             db.upsertAll(updatedResults)
         }
-        return updatedResults + skipped
+        return updatedResults
     }
 
     companion object {
@@ -410,10 +505,12 @@ class UpdateEngine(
             return FullCycleResult(checked, success = false, installed = false, message = checked.lastError)
         }
 
-        val canAutoInstall = checked.sourceType.supportsAutoInstall
+        val canAutoInstall = checked.supportsRootAutoInstall()
         val hasFile = checked.latestAssetUrl.isNotBlank() ||
-            (checked.sourceType == SourceType.DIRECT_APK && checked.effectiveOpenUrl().isNotBlank())
-        val needsInstall = checked.installState != InstallState.INSTALLED ||
+            (checked.sourceType == SourceType.DIRECT_APK && checked.effectiveOpenUrl().isNotBlank()) ||
+            (checked.sourceType == SourceType.RUSTORE && checked.packageOrModuleId.isNotBlank())
+        val needsInstall = checked.hasAutoUpdateReady ||
+            checked.installState != InstallState.INSTALLED ||
             checked.installedVersion.isBlank() ||
             (checked.latestVersion.isNotBlank() &&
                 VersionComparator.isNewer(checked.latestVersion, checked.installedVersion))
@@ -461,7 +558,7 @@ class UpdateEngine(
     }
 
     /**
-     * Downloads and silently installs an APK or KernelSU module via Root ONLY.
+     * Downloads and silently installs an APK, split-APK bundle, or KernelSU module via Root ONLY.
      * No fallback to standard installer intents!
      */
     fun installRecordViaRoot(record: AppRecord): Result<AppRecord> {
@@ -471,9 +568,32 @@ class UpdateEngine(
             return Result.failure(err)
         }
 
-        val current = if (record.latestAssetUrl.isBlank()) checkRecord(record) else record
-        val downloadUrl = current.latestAssetUrl
+        var current = if (record.latestAssetUrl.isBlank() && record.sourceType != SourceType.RUSTORE) {
+            checkRecord(record)
+        } else record
+
+        var downloadUrl = current.latestAssetUrl
             .ifBlank { if (current.sourceType == SourceType.DIRECT_APK) current.effectiveOpenUrl() else "" }
+
+        // Resolve RuStore direct download link on demand (handles both single APK and split-APK ZIP)
+        if (downloadUrl.isBlank() && current.sourceType == SourceType.RUSTORE) {
+            val pkg = current.packageOrModuleId.ifBlank {
+                current.effectiveOpenUrl().substringAfter("/app/").substringBefore("?").substringBefore("/")
+            }
+            val rsRes = runCatching {
+                val info = SourceClients.fetchRuStoreInfo(pkg).getOrThrow()
+                val dl = SourceClients.fetchRuStoreDownloadUrl(info.appId).getOrThrow()
+                info to dl
+            }
+            if (rsRes.isFailure) {
+                val err = rsRes.exceptionOrNull() ?: IllegalStateException("RuStore: не удалось получить ссылку")
+                db.upsert(current.copy(lastError = err.message.orEmpty()))
+                return Result.failure(err)
+            }
+            val (info, dl) = rsRes.getOrThrow()
+            downloadUrl = dl
+            current = current.copy(latestVersion = info.versionName.ifBlank { current.latestVersion }, latestAssetUrl = dl)
+        }
 
         if (downloadUrl.isBlank()) {
             val err = IllegalStateException("Нет прямой ссылки на файл для скачивания")
@@ -481,9 +601,12 @@ class UpdateEngine(
             return Result.failure(err)
         }
 
-        val ext = if (current.entryType == EntryType.KERNELSU_MODULE ||
-            downloadUrl.endsWith(".zip", ignoreCase = true)
-        ) "zip" else "apk"
+        val isKsuMod = current.entryType == EntryType.KERNELSU_MODULE
+        val ext = when {
+            isKsuMod -> "zip"
+            downloadUrl.substringBefore("?").endsWith(".zip", ignoreCase = true) -> "zip"
+            else -> "apk"
+        }
         val destFile = File(downloadDir, "${current.id.replace(Regex("[^a-zA-Z0-9_]"), "_")}.$ext")
         val dlRes = SourceClients.downloadFile(
             url = downloadUrl,
@@ -497,12 +620,12 @@ class UpdateEngine(
             return Result.failure(err)
         }
 
-        val installRes: Result<Unit> = if (ext == "zip") {
+        val installRes: Result<Unit> = if (isKsuMod) {
             RootShell.installKernelSuModule(destFile).map { }
         } else {
-            RootShell.installApk(destFile)
+            RootShell.installApkOrSplitArchive(destFile)
         }
-        destFile.delete()
+        runCatching { destFile.delete() }
 
         return installRes.map {
             val ok = current.copy(
@@ -510,7 +633,7 @@ class UpdateEngine(
                 installState = InstallState.INSTALLED,
                 hasAutoUpdateReady = false,
                 lastError = "",
-                needsManualReview = if (current.upstreamUpdateAvailable) true else false,
+                needsManualReview = current.upstreamUpdateAvailable,
                 manualReason = if (current.upstreamUpdateAvailable) current.manualReason else "",
                 lastUpdatedAtEpochMs = System.currentTimeMillis()
             )
@@ -527,19 +650,18 @@ class UpdateEngine(
         var installed = 0
         val failed = mutableListOf<Pair<String, String>>()
 
-        val rootOk = RootShell.isRootAvailable()
+        val rootOk = RootShell.isRootAvailable(useCache = false)
         if (!rootOk && eligible.isNotEmpty()) {
             val msg = "Root-доступ отсутствует (фоллбэк отключён)"
-            eligible.forEach { rec ->
-                db.upsert(rec.copy(lastError = msg))
-                failed.add(rec.displayName to msg)
-            }
+            db.upsertAll(eligible.map { it.copy(lastError = msg) })
+            eligible.forEach { failed.add(it.displayName to msg) }
             settings.lastAutoUpdateEpochMs = System.currentTimeMillis()
             return AutoUpdateCycleResult(eligible.size, 0, failed)
         }
 
-        for (rec in eligible) {
-            val checked = checkRecord(rec)
+        // Parallel metadata check in one batch write, then sequential Root install
+        val checkedList = checkBatch(eligible)
+        for (checked in checkedList) {
             if (checked.lastError.isNotBlank()) {
                 failed.add(checked.displayName to checked.lastError)
                 continue

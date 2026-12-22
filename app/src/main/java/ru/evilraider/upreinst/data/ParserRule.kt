@@ -289,6 +289,7 @@ object RuleEngine {
 
 object RulePackManager {
 
+    const val MAX_RULE_IMPORT_BYTES = 10 * 1024 * 1024
     private val IGNORED_ZIP_JSON = setOf("metadata.json", "candidates.json", "rule_template.json")
 
     fun exportSampleArchive(
@@ -427,9 +428,9 @@ object RulePackManager {
                     sourceUrl = rule.sourceUrl.ifBlank { match.sourceUrl },
                     backupSourceUrl = rule.backupSourceUrl.ifBlank { match.backupSourceUrl },
                     upstreamRepo = rule.upstreamRepo.ifBlank { match.upstreamRepo },
-                    assetRegex = rule.assetRegex.ifBlank { match.assetRegex },
-                    assetRegex2 = rule.assetRegex2.ifBlank { match.assetRegex2 },
-                    assetRegex3 = rule.assetRegex3.ifBlank { match.assetRegex3 },
+                    assetRegex = if (rule.hasHtmlSelectors() || rule.assetRegex.isNotBlank()) rule.assetRegex else match.assetRegex,
+                    assetRegex2 = if (rule.hasHtmlSelectors() || rule.assetRegex2.isNotBlank()) rule.assetRegex2 else match.assetRegex2,
+                    assetRegex3 = if (rule.hasHtmlSelectors() || rule.assetRegex3.isNotBlank()) rule.assetRegex3 else match.assetRegex3,
                     note = rule.note.ifBlank { match.note },
                     customRule = rule,
                     lastError = "",

@@ -1,17 +1,16 @@
 package ru.evilraider.upreinst.util
 
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.CopyOnWriteArrayList
 
 object AppLog {
     private const val MAX_LINES = 300
-    private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private val fmt: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
     private val lines = CopyOnWriteArrayList<String>()
 
     fun log(tag: String, message: String) {
-        val line = "${fmt.format(Date())} [$tag] $message"
+        val line = "${LocalTime.now().format(fmt)} [$tag] $message"
         lines.add(line)
         while (lines.size > MAX_LINES) {
             lines.removeAt(0)

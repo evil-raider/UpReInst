@@ -22,7 +22,7 @@ enum class SourceType(
     val colorHex: Int
 ) {
     GOOGLE_PLAY("GP", "Google Play", false, 0xFF1A73E8.toInt()),
-    RUSTORE("RS", "RuStore", false, 0xFF0077FF.toInt()),
+    RUSTORE("RS", "RuStore", true, 0xFF0077FF.toInt()),
     GITHUB("GH", "GitHub", true, 0xFF334155.toInt()),
     FOUR_PDA("4P", "4PDA", true, 0xFF0067B8.toInt()),
     TELEGRAM("TG", "Telegram", false, 0xFF229ED9.toInt()),
@@ -38,7 +38,8 @@ enum class SourceType(
 }
 
 enum class UpdatePolicy(val label: String) {
-    AUTO("Авто (тихо через Root)"),
+    AUTO("Авто (Root / UpReInst)"),
+    STORE_AUTO("Авто (сам магазин)"),
     MANUAL("Вручную (только проверять)"),
     FREEZE("Мороз (не обновлять)"),
     EXCLUDED("Исключено (скрыть отовсюду)");
@@ -98,6 +99,7 @@ data class AppRecord(
     val note: String = "",
     val installedVersion: String = "",
     val installedVersionCode: Long = 0L,
+    val installedUpdatedAtEpochMs: Long = 0L,
     val latestVersion: String = "",
     val latestAssetUrl: String = "",
     val latestPostUrl: String = "",
@@ -142,10 +144,15 @@ data class AppRecord(
             .map { it.trim() }
             .filter { it.isNotBlank() }
 
-    fun effectiveLastUpdateEpochMs(): Long =
-        lastReleaseEpochMs.takeIf { it > 0L }
-            ?: lastUpdatedAtEpochMs.takeIf { it > 0L }
-            ?: addedAtEpochMs
+    /**
+     * True last-update timestamp for LLM staleness & upstream date comparison.
+     * Uses real GitHub release date or PackageInfo.lastUpdateTime (never reset by metadata sync).
+     */
+    fun effectiveLastUpdateEpochMs(): Long {
+        val realMax = maxOf(lastReleaseEpochMs, installedUpdatedAtEpochMs)
+        if (realMax > 0L) return realMax
+        return lastUpdatedAtEpochMs.takeIf { it > 0L } ?: addedAtEpochMs
+    }
 
     fun llmDaysSinceUpdate(nowMs: Long = System.currentTimeMillis()): Long {
         val last = effectiveLastUpdateEpochMs()
@@ -186,6 +193,18 @@ data class AppRecord(
         }
     }
 
+    fun hasMissingSourceConfig(): Boolean = when (sourceType) {
+        SourceType.UNKNOWN -> true
+        SourceType.FOUR_PDA, SourceType.TELEGRAM, SourceType.DIRECT_APK -> effectiveOpenUrl().isBlank()
+        SourceType.CUSTOM_URL -> effectiveOpenUrl().isBlank()
+        SourceType.GITHUB -> forkRepo.isBlank() && effectiveOpenUrl().isBlank() && upstreamRepo.isBlank()
+        SourceType.KERNELSU_REPO -> effectiveOpenUrl().isBlank() && packageOrModuleId.isBlank()
+        SourceType.GOOGLE_PLAY, SourceType.RUSTORE -> effectiveOpenUrl().isBlank() && packageOrModuleId.isBlank()
+    }
+
+    fun supportsRootAutoInstall(): Boolean =
+        sourceType.supportsAutoInstall || (customRule?.enabled == true && customRule.hasHtmlSelectors())
+
     fun shouldAppearInManualQueue(): Boolean {
         if (isExcluded) return false
         if (deferredUntilManualCycle) return false
@@ -193,14 +212,14 @@ data class AppRecord(
         return needsManualReview ||
             upstreamUpdateAvailable ||
             lastError.isNotBlank() ||
-            sourceType == SourceType.UNKNOWN ||
+            hasMissingSourceConfig() ||
             installState == InstallState.NOT_INSTALLED ||
             isPlayAutoUpdateOff
     }
 
     fun isEligibleForAutoInstall(): Boolean {
         if (updatePolicy != UpdatePolicy.AUTO) return false
-        return sourceType.supportsAutoInstall && effectiveOpenUrl().isNotBlank()
+        return supportsRootAutoInstall() && effectiveOpenUrl().isNotBlank()
     }
 
     fun resolveStatus(
@@ -211,7 +230,7 @@ data class AppRecord(
         updatePolicy == UpdatePolicy.FREEZE -> EntryStatus.FROZEN
         lastError.isNotBlank() -> EntryStatus.ERROR
         isLlmStale(nowMs, llmStaleDays) -> EntryStatus.LLM_STALE
-        sourceType == SourceType.UNKNOWN -> EntryStatus.NO_SOURCE
+        hasMissingSourceConfig() -> EntryStatus.NO_SOURCE
         installState == InstallState.NOT_INSTALLED -> EntryStatus.NOT_INSTALLED
         upstreamUpdateAvailable -> EntryStatus.LLM_UPDATE
         hasAutoUpdateReady -> EntryStatus.AUTO_READY
@@ -221,12 +240,25 @@ data class AppRecord(
         else -> EntryStatus.OK
     }
 
-    /** Axis 2 (Mode): how the app should be updated. */
+    /**
+     * Axis 2 (Mode): how the app should be updated.
+     * Distinguishes UpReInst Root auto (`Авто`) from store-managed auto (`Маг.`).
+     */
     fun modeShortLabel(): String = when {
         isExcluded -> "Искл."
         updatePolicy == UpdatePolicy.FREEZE -> "Мороз"
-        sourceType == SourceType.GOOGLE_PLAY -> if (playAutoUpdateDisabled) "Руч." else "Авто"
-        updatePolicy == UpdatePolicy.AUTO && sourceType.supportsAutoInstall -> "Авто"
+        sourceType == SourceType.GOOGLE_PLAY -> when {
+            playAutoUpdateDisabled -> "Руч."
+            updatePolicy == UpdatePolicy.MANUAL -> "Руч."
+            else -> "Маг."
+        }
+        sourceType == SourceType.RUSTORE -> when (updatePolicy) {
+            UpdatePolicy.AUTO -> "Авто"
+            UpdatePolicy.STORE_AUTO -> "Маг."
+            else -> "Руч."
+        }
+        updatePolicy == UpdatePolicy.STORE_AUTO -> "Маг."
+        updatePolicy == UpdatePolicy.AUTO && supportsRootAutoInstall() -> "Авто"
         else -> "Руч."
     }
 
@@ -293,6 +325,7 @@ data class AppRecord(
         put("note", note)
         put("installedVersion", installedVersion)
         put("installedVersionCode", installedVersionCode)
+        put("installedUpdatedAtEpochMs", installedUpdatedAtEpochMs)
         put("latestVersion", latestVersion)
         put("latestAssetUrl", latestAssetUrl)
         put("latestPostUrl", latestPostUrl)
@@ -326,14 +359,27 @@ data class AppRecord(
             val parsedRule = obj.optJSONObject("customRule")?.let {
                 runCatching { ParserRule.fromJson(it) }.getOrNull()
             }
-            val mergedPatterns = listOf(
-                obj.optString("assetRegex"),
-                obj.optString("assetRegex2"),
-                obj.optString("assetRegex3"),
-                obj.optString("fourPdaKeyword"),
-                obj.optString("fallbackKeyword2"),
-                obj.optString("fallbackKeyword3")
-            ).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            val hasNewSlots = obj.has("assetRegex") || obj.has("assetRegex2") || obj.has("assetRegex3")
+            val r1: String
+            val r2: String
+            val r3: String
+            if (hasNewSlots && !obj.has("fourPdaKeyword") && !obj.has("fallbackKeyword2")) {
+                r1 = obj.optString("assetRegex").trim()
+                r2 = obj.optString("assetRegex2").trim()
+                r3 = obj.optString("assetRegex3").trim()
+            } else {
+                val merged = listOf(
+                    obj.optString("assetRegex"),
+                    obj.optString("assetRegex2"),
+                    obj.optString("assetRegex3"),
+                    obj.optString("fourPdaKeyword"),
+                    obj.optString("fallbackKeyword2"),
+                    obj.optString("fallbackKeyword3")
+                ).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                r1 = merged.getOrElse(0) { "" }
+                r2 = merged.getOrElse(1) { "" }
+                r3 = merged.getOrElse(2) { "" }
+            }
             return AppRecord(
                 id = obj.optString("id"),
                 displayName = obj.optString("displayName"),
@@ -348,13 +394,14 @@ data class AppRecord(
                 isLlmFork = isLlm,
                 forkRepo = obj.optString("forkRepo"),
                 upstreamRepo = obj.optString("upstreamRepo"),
-                assetRegex = mergedPatterns.getOrElse(0) { "" },
-                assetRegex2 = mergedPatterns.getOrElse(1) { "" },
-                assetRegex3 = mergedPatterns.getOrElse(2) { "" },
+                assetRegex = r1,
+                assetRegex2 = r2,
+                assetRegex3 = r3,
                 updatePolicy = UpdatePolicy.fromName(obj.optString("updatePolicy")),
                 note = obj.optString("note"),
                 installedVersion = obj.optString("installedVersion"),
                 installedVersionCode = obj.optLong("installedVersionCode", 0L),
+                installedUpdatedAtEpochMs = obj.optLong("installedUpdatedAtEpochMs", 0L),
                 latestVersion = obj.optString("latestVersion"),
                 latestAssetUrl = obj.optString("latestAssetUrl"),
                 latestPostUrl = obj.optString("latestPostUrl"),
@@ -439,10 +486,10 @@ enum class ListFilter(val label: String) {
     ALL("Все"),
     ERROR("Сбой"),
     LLM("LLM"),
-    NOT_INSTALLED("Не уст."),
-    UNKNOWN("?"),
-    MANUAL("Руч."),
-    AUTO("Авто"),
+    NOT_INSTALLED("Удалён"),
+    UNKNOWN("Настрой"),
+    MANUAL("Проверь"),
+    AUTO("Обнова"),
     GITHUB("GitHub"),
     FOUR_PDA("4PDA"),
     TELEGRAM("TG"),

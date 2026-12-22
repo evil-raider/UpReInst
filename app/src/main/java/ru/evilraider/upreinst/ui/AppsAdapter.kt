@@ -8,6 +8,7 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
+import android.util.LruCache
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -22,6 +23,7 @@ import ru.evilraider.upreinst.data.EntryType
 import ru.evilraider.upreinst.data.UpdatePolicy
 import ru.evilraider.upreinst.databinding.ItemAppRowBinding
 import ru.evilraider.upreinst.net.UpdateEngine
+import java.util.concurrent.Executors
 
 class AppsAdapter(
     private val pm: PackageManager,
@@ -32,7 +34,9 @@ class AppsAdapter(
     private val onQuickRunClick: (AppRecord) -> Unit
 ) : ListAdapter<AppRecord, AppsAdapter.VH>(DIFF) {
 
-    private val iconCache = HashMap<String, Drawable?>()
+    private val iconCache = LruCache<String, Drawable>(160)
+    private val missingIcons = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+    private val iconExecutor = Executors.newFixedThreadPool(2)
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val binding = ItemAppRowBinding.inflate(LayoutInflater.from(parent.context), parent, false)
@@ -41,6 +45,11 @@ class AppsAdapter(
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         holder.bind(getItem(position))
+    }
+
+    override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
+        super.onDetachedFromRecyclerView(recyclerView)
+        iconExecutor.shutdownNow()
     }
 
     inner class VH(private val b: ItemAppRowBinding) : RecyclerView.ViewHolder(b.root) {
@@ -109,24 +118,41 @@ class AppsAdapter(
                 }
             }
 
-            // Icon loading with lightweight cache
+            // Async icon loading with bounded LruCache to prevent scroll jank
             val iconKey = rec.packageOrModuleId
-            val drawable = if (rec.entryType != EntryType.KERNELSU_MODULE && iconKey.isNotBlank()) {
-                iconCache.getOrPut(iconKey) {
-                    runCatching { pm.getApplicationIcon(iconKey) }.getOrNull()
-                }
+            b.appIcon.tag = iconKey
+            val defaultTint = when {
+                rec.entryType == EntryType.KERNELSU_MODULE -> 0xFF7C3AED.toInt()
+                rec.isLlm -> 0xFF0D9488.toInt()
+                else -> 0xFF1E8E63.toInt()
+            }
+            val cached = if (rec.entryType != EntryType.KERNELSU_MODULE && iconKey.isNotBlank()) {
+                iconCache.get(iconKey)
             } else null
-            if (drawable != null) {
-                b.appIcon.setImageDrawable(drawable)
+            if (cached != null) {
+                b.appIcon.setImageDrawable(cached)
                 b.appIcon.imageTintList = null
             } else {
                 b.appIcon.setImageResource(R.drawable.ic_module)
-                val tint = when {
-                    rec.entryType == EntryType.KERNELSU_MODULE -> 0xFF7C3AED.toInt()
-                    rec.isLlm -> 0xFF0D9488.toInt()
-                    else -> 0xFF1E8E63.toInt()
+                b.appIcon.imageTintList = ColorStateList.valueOf(defaultTint)
+                if (rec.entryType != EntryType.KERNELSU_MODULE && iconKey.isNotBlank() && iconKey !in missingIcons) {
+                    runCatching {
+                        iconExecutor.execute {
+                            val loaded = runCatching { pm.getApplicationIcon(iconKey) }.getOrNull()
+                            if (loaded != null) {
+                                iconCache.put(iconKey, loaded)
+                                b.appIcon.post {
+                                    if (b.appIcon.tag == iconKey) {
+                                        b.appIcon.setImageDrawable(loaded)
+                                        b.appIcon.imageTintList = null
+                                    }
+                                }
+                            } else {
+                                missingIcons.add(iconKey)
+                            }
+                        }
+                    }
                 }
-                b.appIcon.imageTintList = ColorStateList.valueOf(tint)
             }
             b.appIcon.alpha = if (rec.isExcluded) 0.5f else 1f
 
@@ -163,14 +189,20 @@ class AppsAdapter(
             b.btnAction.setTextColor(textColor)
 
             // Column 2: 2-line Mode / Source button (tap opens source / upstream link)
+            // Mode `Авто` (UpReInst Root) is blue; `Маг.` (store self-auto), `Руч.`, `Мороз`, `Искл.` are neutral.
             val modeText = rec.modeShortLabel()
+            val modeColor = if (modeText == "Авто") {
+                ContextCompat.getColor(ctx, R.color.status_update_text)
+            } else {
+                ContextCompat.getColor(ctx, R.color.pill_neutral_text)
+            }
             val srcText = rec.sourceShortLabel()
             val srcColor = if (rec.isLlm) 0xFF0F766E.toInt() else rec.sourceType.colorHex
             val combined = "$modeText\n$srcText"
             val spannable = SpannableString(combined).apply {
                 setSpan(StyleSpan(Typeface.BOLD), 0, modeText.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 setSpan(
-                    ForegroundColorSpan(ContextCompat.getColor(ctx, R.color.pill_neutral_text)),
+                    ForegroundColorSpan(modeColor),
                     0, modeText.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
                 setSpan(

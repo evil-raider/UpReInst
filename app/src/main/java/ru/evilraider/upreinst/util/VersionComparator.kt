@@ -7,16 +7,22 @@ package ru.evilraider.upreinst.util
 object VersionComparator {
 
     private val NUM_REGEX = Regex("\\d+")
+    private val DOTTED_REGEX = Regex("""\d+(?:\.\d+)+""")
+    private val LEAD_V_REGEX = Regex("""(?i)^v\.?\s*""")
+    private val FLAVOR_WORDS_REGEX = Regex(
+        """(?i)(?:^|[\s._\-])(?:release|debug|foss|standard|arm64-v8a|armeabi-v7a|x86_64|x86|online)(?=$|[\s._\-])"""
+    )
     private val VERSION_IN_TEXT = Regex(
         """(?i)(?:^|[\s_\-/]|v\.?)\s*(\d+(?:\.\d+){1,4})(?:[\s_\-+a-zA-Z0-9.()]*|$)"""
     )
     private val HASH_SUFFIX = Regex("""-[0-9a-f]{7,40}$""", RegexOption.IGNORE_CASE)
+    private val PRERELEASE_REGEX = Regex("""(?i)(?:^|[._\-])(alpha|a|beta|b|rc|pre|mod|r)[\s._\-]?(\d+)?""")
 
     fun normalize(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
         var s = raw.trim()
-        s = s.replace(Regex("""(?i)^v\.?\s*"""), "")
-        s = s.replace(Regex("(?i)(release|debug|foss|standard|arm64-v8a|armeabi-v7a|x86_64|x86|online)"), "")
+        s = s.replace(LEAD_V_REGEX, "")
+        s = s.replace(FLAVOR_WORDS_REGEX, "")
         s = s.replace(HASH_SUFFIX, "")
         s = s.trim('-', '_', '.', ' ')
         return s
@@ -31,12 +37,33 @@ object VersionComparator {
         if (cleaned.isBlank()) return emptyList()
 
         // Prefer a dotted segment if present (e.g., "7-0.7.0" -> "0.7.0", "V3.8.3.r520" -> "3.8.3")
-        val dotted = Regex("""\d+(?:\.\d+)+""").find(cleaned)?.value
+        val dotted = DOTTED_REGEX.find(cleaned)?.value
         val candidate = dotted ?: cleaned
         return NUM_REGEX.findAll(candidate)
             .take(5)
             .mapNotNull { it.value.toIntOrNull() }
             .toList()
+    }
+
+    /**
+     * Ranks prerelease/mod suffixes after the main dotted version:
+     * alpha (1) < beta (2) < rc/pre (3) < stable/none (4) < mod/r (5)
+     */
+    private fun extractSuffixRank(raw: String?): Pair<Int, Int> {
+        val cleaned = normalize(raw)
+        val dottedMatch = DOTTED_REGEX.find(cleaned) ?: return 4 to 0
+        val tail = cleaned.substring(dottedMatch.range.last + 1)
+        if (tail.isBlank()) return 4 to 0
+        val m = PRERELEASE_REGEX.find(tail) ?: return 4 to 0
+        val kind = when (m.groupValues[1].lowercase()) {
+            "alpha", "a" -> 1
+            "beta", "b" -> 2
+            "rc", "pre" -> 3
+            "mod", "r" -> 5
+            else -> 4
+        }
+        val num = m.groupValues.getOrNull(2)?.toIntOrNull() ?: 0
+        return kind to num
     }
 
     /**
@@ -59,6 +86,10 @@ object VersionComparator {
                 val b = curTokens.getOrElse(i) { 0 }
                 if (a != b) return a.compareTo(b)
             }
+            val (cKind, cNum) = extractSuffixRank(cNorm)
+            val (curKind, curNum) = extractSuffixRank(curNorm)
+            if (cKind != curKind) return cKind.compareTo(curKind)
+            if (cNum != curNum) return cNum.compareTo(curNum)
             return 0
         }
         return cNorm.compareTo(curNorm, ignoreCase = true)

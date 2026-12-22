@@ -3,6 +3,7 @@ package ru.evilraider.upreinst.root
 import ru.evilraider.upreinst.util.AppLog
 import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipFile
 
 data class ShellResult(
     val exitCode: Int,
@@ -34,47 +35,64 @@ data class KernelSuModuleInfo(
 object RootShell {
 
     private const val TAG = "Root"
+    private const val ROOT_CACHE_MS = 30_000L
 
     @Volatile
     var lastRootCheckOk: Boolean = false
         private set
 
+    @Volatile
+    private var lastRootCheckAtMs: Long = 0L
+
     fun exec(command: String, timeoutSec: Long = 120): ShellResult {
+        var process: Process? = null
         return try {
-            val process = ProcessBuilder("su", "-c", command).start()
+            process = ProcessBuilder("su", "-c", command).start()
             val outBuf = StringBuilder()
             val errBuf = StringBuilder()
+            val p = process
             val tOut = Thread {
-                runCatching { process.inputStream.bufferedReader().forEachLine { outBuf.appendLine(it) } }
+                runCatching { p.inputStream.bufferedReader().forEachLine { outBuf.appendLine(it) } }
             }
             val tErr = Thread {
-                runCatching { process.errorStream.bufferedReader().forEachLine { errBuf.appendLine(it) } }
+                runCatching { p.errorStream.bufferedReader().forEachLine { errBuf.appendLine(it) } }
             }
             tOut.start()
             tErr.start()
-            val finished = process.waitFor(timeoutSec, TimeUnit.SECONDS)
+            val finished = p.waitFor(timeoutSec, TimeUnit.SECONDS)
             if (!finished) {
-                process.destroyForcibly()
+                p.destroyForcibly()
                 return ShellResult(-1, outBuf.toString(), "Таймаут выполнения su (${timeoutSec}s)")
             }
             tOut.join(2000)
             tErr.join(2000)
-            ShellResult(process.exitValue(), outBuf.toString().trim(), errBuf.toString().trim())
+            ShellResult(p.exitValue(), outBuf.toString().trim(), errBuf.toString().trim())
         } catch (e: Exception) {
             AppLog.log(TAG, "su error: ${e.message}")
             ShellResult(-1, "", e.message ?: "Ошибка запуска su")
+        } finally {
+            process?.let { p ->
+                runCatching { p.inputStream.close() }
+                runCatching { p.errorStream.close() }
+                runCatching { p.outputStream.close() }
+            }
         }
     }
 
-    fun isRootAvailable(): Boolean {
+    fun isRootAvailable(useCache: Boolean = false): Boolean {
+        val now = System.currentTimeMillis()
+        if (useCache && lastRootCheckOk && (now - lastRootCheckAtMs) < ROOT_CACHE_MS) {
+            return true
+        }
         val res = exec("id", timeoutSec = 10)
         val ok = res.isSuccess && res.stdout.contains("uid=0")
         lastRootCheckOk = ok
+        lastRootCheckAtMs = now
         return ok
     }
 
     fun requireRoot(): Result<Unit> =
-        if (isRootAvailable()) Result.success(Unit)
+        if (isRootAvailable(useCache = true)) Result.success(Unit)
         else Result.failure(IllegalStateException("Root-доступ отсутствует (фоллбэк отключён)"))
 
     fun installApk(apkFile: File): Result<Unit> {
@@ -100,6 +118,86 @@ object RootShell {
             val msg = res.combined.ifBlank { "pm install вернул код ${res.exitCode}" }
             AppLog.log(TAG, "APK install failed: $msg")
             Result.failure(IllegalStateException(msg))
+        }
+    }
+
+    /**
+     * Installs either a single APK file or a split-APK ZIP/APKS bundle (e.g. from RuStore v2/download-link).
+     * Distinguishes single APK vs split bundle by checking for AndroidManifest.xml at the archive root.
+     */
+    fun installApkOrSplitArchive(file: File): Result<Unit> {
+        requireRoot().getOrElse { return Result.failure(it) }
+        if (!file.exists() || file.length() == 0L) {
+            return Result.failure(IllegalStateException("Файл APK/архива не найден или пуст"))
+        }
+
+        val isSingleApk = runCatching {
+            ZipFile(file).use { zf -> zf.getEntry("AndroidManifest.xml") != null }
+        }.getOrDefault(true)
+        if (isSingleApk) {
+            return installApk(file)
+        }
+
+        val tmpLocalDir = File(file.parentFile ?: File("/data/local/tmp"), "split_${System.currentTimeMillis()}").apply {
+            mkdirs()
+        }
+        val remoteDir = "/data/local/tmp/upreinst_split_${System.currentTimeMillis()}"
+        try {
+            val extractedApks = mutableListOf<File>()
+            ZipFile(file).use { zf ->
+                val entries = zf.entries()
+                var idx = 0
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    if (entry.isDirectory || !entry.name.endsWith(".apk", ignoreCase = true)) continue
+                    val out = File(tmpLocalDir, "part_${idx++}.apk")
+                    zf.getInputStream(entry).use { input ->
+                        out.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    if (out.length() > 0L) extractedApks.add(out)
+                }
+            }
+            if (extractedApks.isEmpty()) {
+                return Result.failure(IllegalStateException("В архиве не найдено ни одного .apk"))
+            }
+            if (extractedApks.size == 1) {
+                return installApk(extractedApks.first())
+            }
+
+            val totalSize = extractedApks.sumOf { it.length() }
+            val copyLines = extractedApks.mapIndexed { i, f ->
+                "cp ${quote(f.absolutePath)} ${quote("$remoteDir/part_$i.apk")} && chmod 644 ${quote("$remoteDir/part_$i.apk")}"
+            }.joinToString(" && ")
+            val writeLines = extractedApks.mapIndexed { i, f ->
+                "pm install-write -S ${f.length()} \"${'$'}SID\" part_$i ${quote("$remoteDir/part_$i.apk")} || { pm install-abandon \"${'$'}SID\"; rm -rf ${quote(remoteDir)}; exit 3; }"
+            }.joinToString("\n")
+            val cmd = """
+                mkdir -p ${quote(remoteDir)} && chmod 755 ${quote(remoteDir)} || exit 1
+                $copyLines || { rm -rf ${quote(remoteDir)}; exit 2; }
+                SID=$(pm install-create -r -d -S $totalSize | grep -oE '[0-9]+' | head -n 1)
+                if [ -z "${'$'}SID" ]; then
+                  echo "pm install-create не вернул session ID" >&2
+                  rm -rf ${quote(remoteDir)}
+                  exit 2
+                fi
+                $writeLines
+                pm install-commit "${'$'}SID"
+                RC=$?
+                rm -rf ${quote(remoteDir)}
+                exit ${'$'}RC
+            """.trimIndent()
+            AppLog.log(TAG, "Installing split-APK bundle (${extractedApks.size} parts, ${totalSize / 1024} KB)")
+            val res = exec(cmd, timeoutSec = 240)
+            return if (res.isSuccess && res.stdout.contains("Success", ignoreCase = true)) {
+                AppLog.log(TAG, "Split-APK installed OK: ${file.name}")
+                Result.success(Unit)
+            } else {
+                val msg = res.combined.ifBlank { "pm install-commit вернул код ${res.exitCode}" }
+                AppLog.log(TAG, "Split-APK install failed: $msg")
+                Result.failure(IllegalStateException(msg))
+            }
+        } finally {
+            runCatching { tmpLocalDir.deleteRecursively() }
         }
     }
 
@@ -318,9 +416,13 @@ object RootShell {
                         val pkg = c.getString(0).orEmpty()
                         if (pkg.isBlank()) continue
                         val flag = if (c.isNull(1)) -1 else c.getInt(1)
-                        // In Play Store localappstate.db: auto_update == 1 means disabled per-app
-                        if (autoCol == "auto_update" && flag >= 0) {
-                            result[pkg] = (flag == 1)
+                        // In Play Store localappstate.db: auto_update == 1 means disabled per-app;
+                        // for auto_update_flags, bit 0 (value == 1 / odd) indicates per-app opt-out.
+                        if (flag >= 0) {
+                            result[pkg] = when (autoCol) {
+                                "auto_update" -> flag == 1
+                                else -> (flag and 1) != 0
+                            }
                         }
                     }
                 }

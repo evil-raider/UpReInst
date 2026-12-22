@@ -27,6 +27,7 @@ import ru.evilraider.upreinst.data.InstallState
 import ru.evilraider.upreinst.data.ListFilter
 import ru.evilraider.upreinst.data.QueueState
 import ru.evilraider.upreinst.data.SourceType
+import ru.evilraider.upreinst.data.UpdatePolicy
 import ru.evilraider.upreinst.databinding.FragmentAppsBinding
 import ru.evilraider.upreinst.net.UpdateEngine
 import ru.evilraider.upreinst.root.RootShell
@@ -288,7 +289,7 @@ class AppsFragment : Fragment() {
 
     private fun updateStatusStrip(app: UpReInstApp, records: List<AppRecord>) {
         val ctx = requireContext()
-        val active = records.filterNot { it.isExcluded }
+        val active = records.filterNot { it.isExcluded || it.updatePolicy == UpdatePolicy.FREEZE }
         val errCount = active.count { it.lastError.isNotBlank() }
         val autoCount = active.count { it.hasAutoUpdateReady }
         val manualCount = active.count { it.shouldAppearInManualQueue() }
@@ -302,7 +303,7 @@ class AppsFragment : Fragment() {
             ContextCompat.getColor(ctx, if (errCount > 0) R.color.status_err_text else R.color.pill_neutral_text)
         )
 
-        b.pillAuto.text = "Авто: $autoCount"
+        b.pillAuto.text = "Обн.: $autoCount"
         b.pillAuto.backgroundTintList = ColorStateList.valueOf(
             ContextCompat.getColor(ctx, if (autoCount > 0) R.color.status_update_bg else R.color.pill_neutral_bg)
         )
@@ -310,7 +311,7 @@ class AppsFragment : Fragment() {
             ContextCompat.getColor(ctx, if (autoCount > 0) R.color.status_update_text else R.color.pill_neutral_text)
         )
 
-        b.pillManual.text = "Руч.: $manualCount"
+        b.pillManual.text = "Пров.: $manualCount"
         b.pillManual.backgroundTintList = ColorStateList.valueOf(
             ContextCompat.getColor(ctx, if (manualCount > 0) R.color.status_warn_bg else R.color.pill_neutral_bg)
         )
@@ -318,7 +319,7 @@ class AppsFragment : Fragment() {
             ContextCompat.getColor(ctx, if (manualCount > 0) R.color.status_warn_text else R.color.pill_neutral_text)
         )
 
-        b.pillNotInstalled.text = "Не уст.: $missingCount"
+        b.pillNotInstalled.text = "Удал.: $missingCount"
         b.pillNotInstalled.backgroundTintList = ColorStateList.valueOf(
             ContextCompat.getColor(ctx, if (missingCount > 0) R.color.status_err_bg else R.color.pill_neutral_bg)
         )
@@ -366,10 +367,10 @@ class AppsFragment : Fragment() {
                 ListFilter.ERROR -> !rec.isExcluded && rec.lastError.isNotBlank()
                 ListFilter.LLM -> !rec.isExcluded && rec.isLlm
                 ListFilter.NOT_INSTALLED -> !rec.isExcluded && rec.installState == InstallState.NOT_INSTALLED
-                ListFilter.UNKNOWN -> !rec.isExcluded && rec.sourceType == SourceType.UNKNOWN
+                ListFilter.UNKNOWN -> !rec.isExcluded && rec.hasMissingSourceConfig()
                 ListFilter.MANUAL -> !rec.isExcluded && rec.shouldAppearInManualQueue()
                 ListFilter.AUTO -> !rec.isExcluded && rec.hasAutoUpdateReady
-                ListFilter.GITHUB -> !rec.isExcluded && rec.sourceType == SourceType.GITHUB
+                ListFilter.GITHUB -> !rec.isExcluded && !rec.isLlm && rec.sourceType == SourceType.GITHUB
                 ListFilter.FOUR_PDA -> !rec.isExcluded && rec.sourceType == SourceType.FOUR_PDA
                 ListFilter.TELEGRAM -> !rec.isExcluded && rec.sourceType == SourceType.TELEGRAM
                 ListFilter.KERNELSU -> !rec.isExcluded && (rec.entryType == EntryType.KERNELSU_MODULE ||

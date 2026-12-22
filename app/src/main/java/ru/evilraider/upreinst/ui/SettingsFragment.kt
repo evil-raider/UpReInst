@@ -94,7 +94,10 @@ class SettingsFragment : Fragment() {
         }
         b.btnStartFullQueue.setOnClickListener {
             val items = app.db.getAllRecords().filter {
-                !it.isEligibleForAutoInstall() && it.effectiveOpenUrl().isNotBlank()
+                !it.isExcluded &&
+                    it.updatePolicy != ru.evilraider.upreinst.data.UpdatePolicy.FREEZE &&
+                    !it.isEligibleForAutoInstall() &&
+                    it.effectiveOpenUrl().isNotBlank()
             }
             if (items.isEmpty()) {
                 toast("Нет ручных записей со ссылками для конвейера")
@@ -165,8 +168,21 @@ class SettingsFragment : Fragment() {
         val app = requireActivity().application as UpReInstApp
         runBusy("Импорт правил…") {
             val cr = requireContext().contentResolver
-            val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
-                ?: throw IllegalStateException("Не удалось прочитать файл")
+            val bytes = cr.openInputStream(uri)?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > RulePackManager.MAX_RULE_IMPORT_BYTES) {
+                        throw IllegalStateException("Файл слишком большой (>10 МБ)")
+                    }
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            } ?: throw IllegalStateException("Не удалось прочитать файл")
             val name = uri.lastPathSegment.orEmpty()
             val rules = RulePackManager.parseRulePackBytes(bytes, name).getOrThrow()
             val summary = RulePackManager.importRulesIntoDb(rules, app.db)
@@ -183,15 +199,17 @@ class SettingsFragment : Fragment() {
     }
 
     private fun exportRulesToShare(app: UpReInstApp) {
-        val withRules = app.db.getAllRecords().filter { it.customRule != null }
+        val withRules = app.db.recordsFlow.value.filter { it.customRule != null }
         if (withRules.isEmpty()) {
             toast("Пока нет импортированных правил для экспорта")
             return
         }
         val json = RulePackManager.exportRulesJson(withRules)
         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-        val outFile = File(File(requireContext().cacheDir, "exports"), "UpReInst_rules_$stamp.json")
-        outFile.parentFile?.mkdirs()
+        val exportsDir = File(requireContext().cacheDir, "exports").apply { mkdirs() }
+        val cutoff = System.currentTimeMillis() - 86_400_000L
+        exportsDir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { runCatching { it.delete() } }
+        val outFile = File(exportsDir, "UpReInst_rules_$stamp.json")
         outFile.writeText(json, Charsets.UTF_8)
         val uri = FileProvider.getUriForFile(requireContext(), "${requireContext().packageName}.fileprovider", outFile)
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -247,7 +265,7 @@ class SettingsFragment : Fragment() {
     private fun refreshSummary(app: UpReInstApp) {
         val s = app.settings
         fun fmt(ts: Long) = if (ts > 0L) dateFmt.format(Date(ts)) else "—"
-        val all = app.db.getAllRecords()
+        val all = app.db.recordsFlow.value
         val localCount = BackupManager(app, app.db, s).listLocalBackups().size
         val ruleCount = all.count { it.customRule?.enabled == true }
         val excludedCount = all.count { it.isExcluded }
@@ -330,12 +348,18 @@ class SettingsFragment : Fragment() {
                 val withLauncher = which == 1
                 runBusy("Восстановление…") {
                     val bm = BackupManager(app, app.db, app.settings)
-                    val target = localFile ?: run {
-                        val tmp = File(requireContext().cacheDir, "drive_restore.zip")
-                        GoogleDriveClient(app.settings).downloadBackup(isDriveId!!, tmp).getOrThrow()
+                    val tmpDriveFile = if (localFile == null) {
+                        File(requireContext().cacheDir, "drive_restore.zip")
+                    } else null
+                    try {
+                        val target = localFile ?: run {
+                            GoogleDriveClient(app.settings).downloadBackup(isDriveId!!, tmpDriveFile!!).getOrThrow()
+                        }
+                        bm.restoreFromZip(target, restoreLawndesk = withLauncher)
+                            .getOrElse { "Ошибка: ${it.message}" }
+                    } finally {
+                        tmpDriveFile?.let { runCatching { it.delete() } }
                     }
-                    bm.restoreFromZip(target, restoreLawndesk = withLauncher)
-                        .getOrElse { "Ошибка: ${it.message}" }
                 }
             }
             .setNegativeButton("Отмена", null)

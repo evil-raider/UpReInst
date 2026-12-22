@@ -115,8 +115,7 @@ class BackupManager(
                 ?: throw IllegalStateException("В архиве отсутствует records.json")
             val recordsText = zf.getInputStream(recordsEntry).bufferedReader().use { it.readText() }
             val arr = JSONArray(recordsText)
-            db.importRecordsJson(arr)
-            restoredRecords = arr.length()
+            restoredRecords = db.importRecordsJson(arr)
 
             zf.getEntry("settings.json")?.let { se ->
                 val settingsText = zf.getInputStream(se).bufferedReader().use { it.readText() }

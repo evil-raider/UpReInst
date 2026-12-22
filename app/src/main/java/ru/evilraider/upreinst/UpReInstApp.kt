@@ -1,6 +1,10 @@
 package ru.evilraider.upreinst
 
 import android.app.Application
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import ru.evilraider.upreinst.data.AppDatabase
 import ru.evilraider.upreinst.data.SettingsStore
 import ru.evilraider.upreinst.queue.QueueManager
@@ -8,6 +12,8 @@ import ru.evilraider.upreinst.util.Notifier
 import ru.evilraider.upreinst.work.WorkScheduler
 
 class UpReInstApp : Application() {
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     lateinit var settings: SettingsStore
         private set
@@ -22,9 +28,11 @@ class UpReInstApp : Application() {
         super.onCreate()
         settings = SettingsStore(this)
         db = AppDatabase(this)
-        db.warmUp(settings)
         queueManager = QueueManager(this, db)
         Notifier.createChannels(this)
         WorkScheduler.scheduleAll(this, settings)
+        appScope.launch {
+            db.warmUp(settings)
+        }
     }
 }

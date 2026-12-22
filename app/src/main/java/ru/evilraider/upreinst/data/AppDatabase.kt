@@ -193,7 +193,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
     @Synchronized
     fun getByPackageOrModuleId(pkg: String): AppRecord? {
         if (pkg.isBlank()) return null
-        readableDatabase.rawQuery("SELECT payload FROM records WHERE pkg = ?", arrayOf(pkg)).use { c ->
+        readableDatabase.rawQuery("SELECT payload FROM records WHERE LOWER(pkg) = LOWER(?)", arrayOf(pkg)).use { c ->
             if (c.moveToFirst()) {
                 return runCatching { AppRecord.fromJson(JSONObject(c.getString(0))) }.getOrNull()
             }
@@ -295,7 +295,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         return arr
     }
 
-    fun importRecordsJson(arr: JSONArray) {
+    fun importRecordsJson(arr: JSONArray): Int {
         val parsed = mutableListOf<AppRecord>()
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
@@ -305,6 +305,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         if (parsed.isNotEmpty()) {
             replaceAllRecords(parsed)
         }
+        return parsed.size
     }
 
     companion object {

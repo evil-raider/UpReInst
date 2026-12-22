@@ -50,7 +50,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val app = applicationContext as UpReInstApp
         if (!app.settings.autoBackupEnabled) return Result.success()
         val res = BackupManager(app, app.db, app.settings).createBackup(uploadToDrive = true)
-        return if (res.isSuccess) Result.success() else Result.retry()
+        val driveFailed = app.settings.isDriveConnected() && res.getOrNull()?.driveError != null
+        return if (res.isSuccess && !driveFailed) Result.success() else Result.retry()
     }
 }
 

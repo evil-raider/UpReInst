@@ -1,19 +1,26 @@
 package ru.evilraider.upreinst.net
 
 import android.os.Build
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import ru.evilraider.upreinst.data.AppRecord
 import ru.evilraider.upreinst.data.EntryType
 import ru.evilraider.upreinst.data.ParserRule
 import ru.evilraider.upreinst.data.RuleEngine
-import ru.evilraider.upreinst.data.SourceType
 import ru.evilraider.upreinst.util.AppLog
 import ru.evilraider.upreinst.util.VersionComparator
 import java.io.File
 import java.nio.charset.Charset
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 data class ReleaseInfo(
@@ -23,6 +30,26 @@ data class ReleaseInfo(
     val assetName: String = "",
     val htmlUrl: String = "",
     val publishedAt: String = ""
+)
+
+data class RuStoreAppInfo(
+    val appId: Long,
+    val versionName: String,
+    val versionCode: Long = 0L,
+    val updatedAtEpochMs: Long = 0L,
+    val appName: String = ""
+)
+
+data class GooglePlayProbeInfo(
+    val packageName: String,
+    val title: String,
+    val updatedAtEpochMs: Long = 0L,
+    val updatedLabel: String = ""
+)
+
+data class DirectHeadInfo(
+    val signature: String,
+    val lastModifiedEpochMs: Long = 0L
 )
 
 data class FourPdaCheckResult(
@@ -56,12 +83,31 @@ object SourceClients {
     private const val UA = "UpReInst/1.0 (Android)"
     private val WINDOWS_1251: Charset = runCatching { Charset.forName("windows-1251") }.getOrDefault(Charsets.UTF_8)
 
+    private val GH_SLUG_REGEX = Regex("""^([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]+)$""")
+    private val GH_URL_REGEX = Regex("""github\.com/([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]+)""")
+    private val RUSTORE_VER_REGEX = Regex("""\\?"versionName\\?"\s*:\s*\\?"([0-9][0-9A-Za-z.\-_]*)""")
+    private val FOUR_PDA_DL_REGEX = Regex(
+        """((?:https?:)?//4pda\.to/forum/dl/post/\d+/[^"'\s<>]+\.(?:apk|zip))""",
+        RegexOption.IGNORE_CASE
+    )
+    private val HTML_TAG_REGEX = Regex("<[^>]+>")
+    private val WS_REGEX = Regex("\\s+")
+    private val PLAY_UPDATED_REGEX = Regex(
+        """Updated on(?:<[^>]+>|\s)*([A-Z][a-z]{2,8}\s+\d{1,2},\s+\d{4})""",
+        RegexOption.IGNORE_CASE
+    )
+    private val PLAY_TITLE_REGEX = Regex("""<title[^>]*>(.*?)(?:\s*-\s*Apps on Google Play)?</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val PLAY_DATE_FMTS = listOf(
+        DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US),
+        DateTimeFormatter.ofPattern("MMMM d, yyyy", Locale.US)
+    )
+
     fun extractGitHubOwnerRepo(urlOrSlug: String): String? {
         val trimmed = urlOrSlug.trim().removeSuffix("/")
         if (trimmed.isBlank()) return null
-        val slugMatch = Regex("""^([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]+)$""").find(trimmed)
+        val slugMatch = GH_SLUG_REGEX.find(trimmed)
         if (slugMatch != null) return "${slugMatch.groupValues[1]}/${slugMatch.groupValues[2]}"
-        val urlMatch = Regex("""github\.com/([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]+)""").find(trimmed)
+        val urlMatch = GH_URL_REGEX.find(trimmed)
         return urlMatch?.let {
             val repo = it.groupValues[2].removeSuffix(".git")
             "${it.groupValues[1]}/$repo"
@@ -148,12 +194,16 @@ object SourceClients {
             .ifEmpty { items }
 
         // 1. Ordered user search/regex filters (priority 1 -> 2 -> 3), regex with literal fallback
-        for (pattern in assetRegexes) {
-            if (pattern.isBlank()) continue
-            val regexMatched = extFiltered.filter { RuleEngine.matchesPattern(it.second, pattern) }
-            if (regexMatched.isNotEmpty()) {
-                return pickByAbiAndRelease(regexMatched, preferredAbi)
+        val activePatterns = assetRegexes.filter { it.isNotBlank() }
+        if (activePatterns.isNotEmpty()) {
+            for (pattern in activePatterns) {
+                val regexMatched = extFiltered.filter { RuleEngine.matchesPattern(it.second, pattern) }
+                if (regexMatched.isNotEmpty()) {
+                    return pickByAbiAndRelease(regexMatched, preferredAbi)
+                }
             }
+            // User explicitly restricted assets via regex/keyword — do not silently download a wrong variant.
+            return null
         }
 
         return pickByAbiAndRelease(extFiltered, preferredAbi)
@@ -210,17 +260,103 @@ object SourceClients {
             ?: nonUnsigned.first()
     }
 
-    fun fetchRuStoreVersion(packageName: String): Result<String> = runCatching {
+    fun fetchRuStoreInfo(packageName: String): Result<RuStoreAppInfo> = runCatching {
         require(packageName.isNotBlank()) { "Пустой packageName" }
+        val apiRes = runCatching {
+            val apiUrl = "https://backapi.rustore.ru/applicationData/overallInfo/$packageName"
+            val jsonText = executeGet(apiUrl).getOrThrow()
+            parseRuStoreOverallInfo(jsonText).getOrThrow()
+        }
+        if (apiRes.isSuccess) return@runCatching apiRes.getOrThrow()
+
+        // Fallback to public HTML page version scrape when backapi is unavailable
         val webUrl = "https://www.rustore.ru/catalog/app/$packageName"
         val html = executeGet(webUrl).getOrThrow()
-        val verMatch = Regex("""\\?"versionName\\?"\s*:\s*\\?"([0-9][0-9A-Za-z.\-_]*)""").find(html)
+        val verMatch = RUSTORE_VER_REGEX.find(html)
         val ver = verMatch?.groupValues?.getOrNull(1)?.trim().orEmpty()
-        if (ver.isBlank()) throw IllegalStateException("RuStore не вернул versionName")
-        ver
+        if (ver.isBlank()) {
+            throw (apiRes.exceptionOrNull() ?: IllegalStateException("RuStore не вернул versionName"))
+        }
+        RuStoreAppInfo(appId = 0L, versionName = ver)
     }
 
-    fun fetchDirectHeadSignature(url: String): Result<String> = runCatching {
+    fun parseRuStoreOverallInfo(jsonText: String): Result<RuStoreAppInfo> = runCatching {
+        val root = JSONObject(jsonText)
+        val body = root.optJSONObject("body")
+            ?: throw IllegalStateException("RuStore: пустой ответ body")
+        val appId = body.optLong("appId", 0L)
+        val verName = body.optString("versionName").trim()
+        val verCode = body.optLong("versionCode", 0L)
+        val appName = body.optString("appName").trim()
+        val rawUpdated = body.optString("updatedAt").ifBlank { body.optString("appVerUpdatedAt") }
+        val updatedMs = parseFlexibleIsoDateMs(rawUpdated)
+        if (verName.isBlank()) throw IllegalStateException("RuStore: нет versionName")
+        RuStoreAppInfo(
+            appId = appId,
+            versionName = verName,
+            versionCode = verCode,
+            updatedAtEpochMs = updatedMs,
+            appName = appName
+        )
+    }
+
+    fun fetchRuStoreDownloadUrl(appId: Long): Result<String> = runCatching {
+        require(appId > 0L) { "RuStore: не найден appId" }
+        val sdkInt = runCatching { Build.VERSION.SDK_INT }.getOrDefault(34)
+        val payload = JSONObject().apply {
+            put("appId", appId)
+            put("firstInstall", false)
+            put("sdkVersion", sdkInt)
+        }.toString()
+        val req = Request.Builder()
+            .url("https://backapi.rustore.ru/applicationData/v2/download-link")
+            .header("User-Agent", UA)
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        checkHttp.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IllegalStateException("RuStore download-link HTTP ${resp.code}")
+            val bodyStr = resp.body?.string().orEmpty()
+            val body = JSONObject(bodyStr).optJSONObject("body")
+                ?: throw IllegalStateException("RuStore download-link: пустой body")
+            val urls = body.optJSONArray("downloadUrls")
+            val urlFromArr = urls?.optJSONObject(0)?.optString("url").orEmpty()
+            val direct = body.optString("apkUrl").ifBlank { urlFromArr }
+            if (direct.isBlank()) throw IllegalStateException("RuStore не вернул ссылку (возможно, платное приложение)")
+            direct
+        }
+    }
+
+    fun fetchRuStoreVersion(packageName: String): Result<String> =
+        fetchRuStoreInfo(packageName).map { it.versionName }
+
+    fun probeGooglePlay(packageName: String): Result<GooglePlayProbeInfo> = runCatching {
+        val pkg = packageName.trim()
+        require(pkg.isNotBlank()) { "Пустой packageName" }
+        val url = "https://play.google.com/store/apps/details?id=$pkg&hl=en"
+        val html = executeGet(url).getOrThrow()
+        parseGooglePlayProbeHtml(pkg, html)
+    }
+
+    fun parseGooglePlayProbeHtml(packageName: String, html: String): GooglePlayProbeInfo {
+        val rawTitle = PLAY_TITLE_REGEX.find(html)?.groupValues?.getOrNull(1).orEmpty()
+        val cleanTitle = rawTitle.replace(HTML_TAG_REGEX, "")
+            .replace("&amp;", "&")
+            .replace("&#39;", "'")
+            .replace("&quot;", "\"")
+            .replace(WS_REGEX, " ")
+            .trim()
+            .ifBlank { packageName }
+        val dateLabel = PLAY_UPDATED_REGEX.find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val updatedMs = parsePlayDateMs(dateLabel)
+        return GooglePlayProbeInfo(
+            packageName = packageName,
+            title = cleanTitle,
+            updatedAtEpochMs = updatedMs,
+            updatedLabel = dateLabel
+        )
+    }
+
+    fun fetchDirectHeadInfo(url: String): Result<DirectHeadInfo> = runCatching {
         val req = Request.Builder()
             .url(url)
             .head()
@@ -231,8 +367,38 @@ object SourceClients {
             val etag = resp.header("ETag").orEmpty()
             val mod = resp.header("Last-Modified").orEmpty()
             val len = resp.header("Content-Length").orEmpty()
-            listOf(etag, mod, len).joinToString("|")
+            val modMs = if (mod.isNotBlank()) {
+                runCatching { ZonedDateTime.parse(mod, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() }
+                    .getOrDefault(0L)
+            } else 0L
+            DirectHeadInfo(
+                signature = listOf(etag, mod, len).joinToString("|"),
+                lastModifiedEpochMs = modMs
+            )
         }
+    }
+
+    fun fetchDirectHeadSignature(url: String): Result<String> =
+        fetchDirectHeadInfo(url).map { it.signature }
+
+    private fun parsePlayDateMs(label: String): Long {
+        if (label.isBlank()) return 0L
+        val normalized = label.replace(WS_REGEX, " ").trim()
+        for (fmt in PLAY_DATE_FMTS) {
+            val ms = runCatching {
+                LocalDate.parse(normalized, fmt).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli()
+            }.getOrNull()
+            if (ms != null) return ms
+        }
+        return 0L
+    }
+
+    private fun parseFlexibleIsoDateMs(raw: String): Long {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return 0L
+        runCatching { Instant.parse(trimmed).toEpochMilli() }.getOrNull()?.let { return it }
+        runCatching { ZonedDateTime.parse(trimmed).toInstant().toEpochMilli() }.getOrNull()?.let { return it }
+        return 0L
     }
 
     fun resolveKernelSuRepoUrl(url: String): Result<String?> = runCatching {
@@ -244,7 +410,7 @@ object SourceClients {
             return@runCatching null
         }
         val html = executeGet(url).getOrThrow()
-        val ghMatch = Regex("""https?://github\.com/([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]+)""").find(html)
+        val ghMatch = GH_URL_REGEX.find(html)
         ghMatch?.let { "${it.groupValues[1]}/${it.groupValues[2].removeSuffix(".git")}" }
     }
 
@@ -347,10 +513,6 @@ object SourceClients {
      * Searches around [keyword] (regex with literal fallback) for a version string and attachment URL.
      */
     fun parseFourPdaTopicHtml(html: String, keyword: String): Pair<String?, String?> {
-        val dlRegex = Regex(
-            """((?:https?:)?//4pda\.to/forum/dl/post/\d+/[^"'\s<>]+\.(?:apk|zip))""",
-            RegexOption.IGNORE_CASE
-        )
         val afterRegion: String
         val aroundRegion: String
         if (keyword.isNotBlank()) {
@@ -370,12 +532,12 @@ object SourceClients {
         }
         if (aroundRegion.isBlank()) return null to null
 
-        val rawDl = dlRegex.find(afterRegion)?.groupValues?.getOrNull(1)
-            ?: dlRegex.find(aroundRegion)?.groupValues?.getOrNull(1)
+        val rawDl = FOUR_PDA_DL_REGEX.find(afterRegion)?.groupValues?.getOrNull(1)
+            ?: FOUR_PDA_DL_REGEX.find(aroundRegion)?.groupValues?.getOrNull(1)
         val normalizedDl = rawDl?.let { if (it.startsWith("//")) "https:$it" else it }
         val plain = afterRegion.ifBlank { aroundRegion }
-            .replace(Regex("<[^>]+>"), " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(HTML_TAG_REGEX, " ")
+            .replace(WS_REGEX, " ")
         val ver = VersionComparator.extractFirstVersion(
             normalizedDl?.substringAfterLast("/") ?: plain
         ) ?: VersionComparator.extractFirstVersion(plain)
@@ -452,7 +614,8 @@ object SourceClients {
         if (cookie.isNotBlank() && url.contains("4pda.to", ignoreCase = true)) {
             reqBuilder.header("Cookie", cookie)
         }
-        if (githubToken.isNotBlank() && url.contains("github", ignoreCase = true)) {
+        // Only send GitHub bearer token to api.github.com (never to CDN redirect targets like objects.githubusercontent.com)
+        if (githubToken.isNotBlank() && url.contains("api.github.com", ignoreCase = true)) {
             reqBuilder.header("Authorization", "Bearer $githubToken")
         }
         http.newCall(reqBuilder.build()).execute().use { resp ->
@@ -466,10 +629,14 @@ object SourceClients {
             }
         }
         if (dest.length() < 1024L) {
-            throw IllegalStateException("Скачанный файл слишком мал (${dest.length()} байт) — возможно, нужна авторизация")
+            val sz = dest.length()
+            runCatching { dest.delete() }
+            throw IllegalStateException("Скачанный файл слишком мал ($sz байт) — возможно, нужна авторизация")
         }
         AppLog.log("Download", "OK ${dest.name} (${dest.length() / 1024} KB)")
         dest
+    }.onFailure {
+        runCatching { dest.delete() }
     }
 
     private fun executeGet(

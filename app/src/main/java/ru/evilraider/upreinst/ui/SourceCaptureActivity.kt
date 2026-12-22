@@ -156,7 +156,10 @@ class SourceCaptureActivity : AppCompatActivity() {
                             .take(28)
                             .ifBlank { "page" }
                         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                        val outFile = File(File(cacheDir, "exports"), "UpReInst_sample_${slug}_$stamp.zip")
+                        val exportsDir = File(cacheDir, "exports").apply { mkdirs() }
+                        val cutoff = System.currentTimeMillis() - 86_400_000L
+                        exportsDir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { runCatching { it.delete() } }
+                        val outFile = File(exportsDir, "UpReInst_sample_${slug}_$stamp.zip")
                         RulePackManager.exportSampleArchive(rec, currentUrl, pageTitle, html, outFile)
                     }
                 }
@@ -179,6 +182,15 @@ class SourceCaptureActivity : AppCompatActivity() {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         startActivity(Intent.createChooser(shareIntent, "Отправить снимок (${zipFile.length() / 1024} KB)"))
+    }
+
+    override fun onDestroy() {
+        runCatching {
+            b.captureWebView.stopLoading()
+            (b.captureWebView.parent as? android.view.ViewGroup)?.removeView(b.captureWebView)
+            b.captureWebView.destroy()
+        }
+        super.onDestroy()
     }
 
     companion object {

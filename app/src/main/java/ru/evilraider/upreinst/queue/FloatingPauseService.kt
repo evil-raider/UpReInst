@@ -3,9 +3,11 @@ package ru.evilraider.upreinst.queue
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.view.Gravity
@@ -15,6 +17,7 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import ru.evilraider.upreinst.R
 import ru.evilraider.upreinst.UpReInstApp
 import ru.evilraider.upreinst.receiver.QueueActionReceiver
@@ -77,7 +80,10 @@ class FloatingPauseService : Service() {
             .addAction(0, if (state.paused) "Продолжить" else "Пауза", togglePi)
             .addAction(0, "Стоп", stopPi)
             .build()
-        startForeground(Notifier.ID_QUEUE_FG, notif)
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else 0
+        ServiceCompat.startForeground(this, Notifier.ID_QUEUE_FG, notif, fgsType)
 
         if (Settings.canDrawOverlays(this)) {
             showOrUpdateOverlay(idx, total, state.paused)

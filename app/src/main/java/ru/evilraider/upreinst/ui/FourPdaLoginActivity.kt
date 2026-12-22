@@ -58,4 +58,13 @@ class FourPdaLoginActivity : AppCompatActivity() {
             finish()
         }
     }
+
+    override fun onDestroy() {
+        runCatching {
+            b.webView.stopLoading()
+            (b.webView.parent as? android.view.ViewGroup)?.removeView(b.webView)
+            b.webView.destroy()
+        }
+        super.onDestroy()
+    }
 }

@@ -209,26 +209,30 @@ class UpReInstUnitTest {
     @Test
     fun importanceRankOrdersErrorsFirstAndStoresLast() {
         val now = 1_800_000_000_000L
-        val err = AppRecord("1", "Err", lastError = "boom", sourceType = SourceType.GITHUB)
+        val gh = "https://github.com/a/b"
+        val tg = "https://t.me/testchan"
+        val err = AppRecord("1", "Err", lastError = "boom", sourceType = SourceType.GITHUB, sourceUrl = gh)
         val llmStale = AppRecord(
-            "1b", "StaleLLM", sourceType = SourceType.GITHUB, isLlmFork = true,
+            "1b", "StaleLLM", sourceType = SourceType.GITHUB, sourceUrl = gh, isLlmFork = true,
             lastReleaseEpochMs = now - 40L * 86_400_000L
         )
         val unk = AppRecord("2", "Unk", sourceType = SourceType.UNKNOWN)
-        val miss = AppRecord("3", "Miss", sourceType = SourceType.GITHUB, installState = InstallState.NOT_INSTALLED)
-        val llmUp = AppRecord("4", "LlmUp", sourceType = SourceType.GITHUB, isLlmFork = true, upstreamUpdateAvailable = true, lastReleaseEpochMs = now)
-        val auto = AppRecord("5", "Auto", sourceType = SourceType.GITHUB, hasAutoUpdateReady = true)
-        val manual = AppRecord("6", "Manual", sourceType = SourceType.TELEGRAM, installState = InstallState.INSTALLED, needsManualReview = true)
-        val playNoAuto = AppRecord("7", "PlayNoAuto", sourceType = SourceType.GOOGLE_PLAY, installState = InstallState.INSTALLED, playAutoUpdateDisabled = true)
-        val normal = AppRecord("8", "Norm", sourceType = SourceType.GITHUB, installState = InstallState.INSTALLED)
-        val play = AppRecord("9", "Play", sourceType = SourceType.GOOGLE_PLAY, installState = InstallState.INSTALLED)
-        val rs = AppRecord("10", "RS", sourceType = SourceType.RUSTORE, installState = InstallState.INSTALLED)
+        val miss = AppRecord("3", "Miss", sourceType = SourceType.GITHUB, sourceUrl = gh, installState = InstallState.NOT_INSTALLED)
+        val llmUp = AppRecord("4", "LlmUp", sourceType = SourceType.GITHUB, sourceUrl = gh, isLlmFork = true, upstreamUpdateAvailable = true, lastReleaseEpochMs = now)
+        val auto = AppRecord("5", "Auto", sourceType = SourceType.GITHUB, sourceUrl = gh, hasAutoUpdateReady = true)
+        val manual = AppRecord("6", "Manual", sourceType = SourceType.TELEGRAM, sourceUrl = tg, installState = InstallState.INSTALLED, needsManualReview = true)
+        val playNoAuto = AppRecord("7", "PlayNoAuto", packageOrModuleId = "com.play.noauto", sourceType = SourceType.GOOGLE_PLAY, installState = InstallState.INSTALLED, playAutoUpdateDisabled = true)
+        val normal = AppRecord("8", "Norm", sourceType = SourceType.GITHUB, sourceUrl = gh, installState = InstallState.INSTALLED)
+        val play = AppRecord("9", "Play", packageOrModuleId = "com.play.ok", sourceType = SourceType.GOOGLE_PLAY, installState = InstallState.INSTALLED)
+        val rs = AppRecord("10", "RS", packageOrModuleId = "com.rs.ok", sourceType = SourceType.RUSTORE, installState = InstallState.INSTALLED)
+        val pdaNoUrl = AppRecord("10b", "PdaEmpty", sourceType = SourceType.FOUR_PDA, sourceUrl = "")
         val excluded = AppRecord(
-            "11", "Excl", sourceType = SourceType.GITHUB,
+            "11", "Excl", sourceType = SourceType.GITHUB, sourceUrl = gh,
             updatePolicy = UpdatePolicy.EXCLUDED, lastError = "ignored",
             installState = InstallState.NOT_INSTALLED
         )
 
+        assertEquals(ru.evilraider.upreinst.data.EntryStatus.NO_SOURCE, pdaNoUrl.resolveStatus(now, 30))
         assertEquals(ru.evilraider.upreinst.data.EntryStatus.LLM_STALE, llmStale.resolveStatus(now, 30))
         assertEquals(ru.evilraider.upreinst.data.EntryStatus.EXCLUDED, excluded.resolveStatus(now, 30))
         assertFalse(excluded.shouldAppearInManualQueue())
@@ -460,17 +464,25 @@ class UpReInstUnitTest {
         assertEquals("Авто", llmFork.modeShortLabel())
         assertEquals("LLM", llmFork.sourceShortLabel())
 
-        val gpAuto = AppRecord("gp1", "Maps", sourceType = SourceType.GOOGLE_PLAY, installState = InstallState.INSTALLED, playAutoUpdateDisabled = false)
+        val gpAuto = AppRecord("gp1", "Maps", packageOrModuleId = "com.google.maps", sourceType = SourceType.GOOGLE_PLAY, installState = InstallState.INSTALLED, updatePolicy = UpdatePolicy.STORE_AUTO, playAutoUpdateDisabled = false)
         assertEquals("OK", gpAuto.resolveStatus(now, 30).badgeText)
-        assertEquals("Авто", gpAuto.modeShortLabel())
+        assertEquals("Маг.", gpAuto.modeShortLabel())
         assertEquals("GP", gpAuto.sourceShortLabel())
+
+        val rsRootAuto = AppRecord("rs1", "MirPay", packageOrModuleId = "ru.nspk.mirpay", sourceType = SourceType.RUSTORE, installState = InstallState.INSTALLED, updatePolicy = UpdatePolicy.AUTO)
+        assertEquals("Авто", rsRootAuto.modeShortLabel())
+        assertEquals("RS", rsRootAuto.sourceShortLabel())
+
+        val rsStoreAuto = rsRootAuto.copy(updatePolicy = UpdatePolicy.STORE_AUTO)
+        assertEquals("Маг.", rsStoreAuto.modeShortLabel())
+        assertEquals("RS", rsStoreAuto.sourceShortLabel())
 
         val gpManual = gpAuto.copy(playAutoUpdateDisabled = true)
         assertEquals("Проверь!", gpManual.resolveStatus(now, 30).badgeText)
         assertEquals("Руч.", gpManual.modeShortLabel())
         assertEquals("GP", gpManual.sourceShortLabel())
 
-        val frozen = AppRecord("f1", "MirPay", sourceType = SourceType.RUSTORE, updatePolicy = UpdatePolicy.FREEZE, installState = InstallState.INSTALLED)
+        val frozen = AppRecord("f1", "MirPay", packageOrModuleId = "ru.nspk.mirpay", sourceType = SourceType.RUSTORE, updatePolicy = UpdatePolicy.FREEZE, installState = InstallState.INSTALLED)
         assertEquals(ru.evilraider.upreinst.data.EntryStatus.FROZEN, frozen.resolveStatus(now, 30))
         assertEquals("—", frozen.resolveStatus(now, 30).badgeText)
         assertEquals("Мороз", frozen.modeShortLabel())
@@ -481,7 +493,54 @@ class UpReInstUnitTest {
         assertEquals("Искл.", excl.modeShortLabel())
         assertEquals("GP", excl.sourceShortLabel())
 
-        val err = AppRecord("er1", "Broken", sourceType = SourceType.GITHUB, lastError = "Very long network timeout error details")
+        val err = AppRecord("er1", "Broken", sourceType = SourceType.GITHUB, sourceUrl = "https://github.com/a/b", lastError = "Very long network timeout error details")
         assertTrue(err.statusDetailsText(now, 30).contains("Very long network timeout error details"))
+    }
+
+    @Test
+    fun auditFixesAndStoreParsersWork() {
+        // VersionComparator prerelease & mod suffixes + word boundaries
+        assertTrue(VersionComparator.isNewer("2.4.0", "2.4.0-beta1"))
+        assertTrue(VersionComparator.isNewer("2.4.0-rc1", "2.4.0-beta2"))
+        assertTrue(VersionComparator.isNewer("1.5.0-mod2", "1.5.0-mod1"))
+        assertTrue(VersionComparator.normalize("1.0.0-online_app").contains("app"))
+
+        // pickBestAsset returns null when explicit regex doesn't match (no wrong-APK fallback)
+        val assets = org.json.JSONArray()
+            .put(org.json.JSONObject().put("name", "App-play.apk").put("browser_download_url", "https://example/play.apk"))
+        assertEquals(
+            null,
+            SourceClients.pickBestAsset(assets, ru.evilraider.upreinst.data.EntryType.APP, listOf("foss"))
+        )
+
+        // Preserve empty regex slot positions in AppRecord.fromJson
+        val slotJson = org.json.JSONObject("""{"id":"s1","displayName":"Slots","assetRegex":"","assetRegex2":"second_mod","assetRegex3":""}""")
+        val slotRec = AppRecord.fromJson(slotJson)
+        assertEquals("", slotRec.assetRegex)
+        assertEquals("second_mod", slotRec.assetRegex2)
+        assertEquals("", slotRec.assetRegex3)
+
+        // effectiveLastUpdateEpochMs prefers real installedUpdatedAtEpochMs over metadata lastUpdatedAtEpochMs
+        val llmLocal = AppRecord(
+            id = "tick", displayName = "TickTick", isLlmFork = true,
+            installedUpdatedAtEpochMs = 1_700_000_000_000L,
+            lastUpdatedAtEpochMs = 1_800_000_000_000L
+        )
+        assertEquals(1_700_000_000_000L, llmLocal.effectiveLastUpdateEpochMs())
+
+        // RuStore overallInfo parser
+        val rsJson = """{"code":"OK","body":{"appId":123456,"appName":"MirPay","versionName":"1.65.0","versionCode":165,"updatedAt":"2026-12-01T10:20:30Z"}}"""
+        val rsInfo = SourceClients.parseRuStoreOverallInfo(rsJson).getOrThrow()
+        assertEquals(123456L, rsInfo.appId)
+        assertEquals("1.65.0", rsInfo.versionName)
+        assertEquals("MirPay", rsInfo.appName)
+        assertTrue(rsInfo.updatedAtEpochMs > 0L)
+
+        // Google Play probe HTML parser
+        val gpHtml = """<html><head><title>TickTick: To Do List - Apps on Google Play</title></head><body><div>Updated on</div><div>Dec 18, 2026</div></body></html>"""
+        val gpInfo = SourceClients.parseGooglePlayProbeHtml("com.ticktick.task", gpHtml)
+        assertEquals("TickTick: To Do List", gpInfo.title)
+        assertEquals("Dec 18, 2026", gpInfo.updatedLabel)
+        assertTrue(gpInfo.updatedAtEpochMs > 0L)
     }
 }

@@ -30,11 +30,6 @@ data class DriveBackupFile(
  */
 class GoogleDriveClient(private val settings: SettingsStore) {
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
-        .build()
-
     fun buildAuthUrl(): String {
         val clientId = settings.driveClientId
         require(clientId.isNotBlank()) { "Сначала укажи Google OAuth Client ID в настройках" }
@@ -141,9 +136,12 @@ class GoogleDriveClient(private val settings: SettingsStore) {
         }
     }
 
-    private fun ensureBackupFolder(token: String): String {
-        val cached = settings.driveFolderId
-        if (cached.isNotBlank()) return cached
+    private fun ensureBackupFolder(token: String, ignoreCache: Boolean = false): String {
+        val cached = settings.driveFolderId.trim()
+        if (!ignoreCache && cached.isNotBlank() && FOLDER_ID_REGEX.matches(cached)) return cached
+        if (cached.isNotBlank() && !FOLDER_ID_REGEX.matches(cached)) {
+            settings.driveFolderId = ""
+        }
 
         val q = URLEncoder.encode(
             "name = '$FOLDER_NAME' and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
@@ -184,26 +182,37 @@ class GoogleDriveClient(private val settings: SettingsStore) {
 
     fun uploadBackupAndRotate(zipFile: File, keepCount: Int): Result<String> = runCatching {
         val token = ensureAccessToken().getOrThrow()
-        val folderId = ensureBackupFolder(token)
-
-        val meta = JSONObject().apply {
-            put("name", zipFile.name)
-            put("parents", org.json.JSONArray().put(folderId))
-        }
-        val multipart = MultipartBody.Builder()
-            .setType("multipart/related".toMediaType())
-            .addPart(meta.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .addPart(zipFile.asRequestBody("application/zip".toMediaType()))
-            .build()
-        val req = Request.Builder()
-            .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name")
-            .header("Authorization", "Bearer $token")
-            .post(multipart)
-            .build()
-        val uploadedId = http.newCall(req).execute().use { resp ->
-            val bodyStr = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw IllegalStateException("Ошибка загрузки на Drive: HTTP ${resp.code}")
-            JSONObject(bodyStr).getString("id")
+        var folderId = ensureBackupFolder(token)
+        var uploadedId = ""
+        var retried = false
+        while (true) {
+            val meta = JSONObject().apply {
+                put("name", zipFile.name)
+                put("parents", org.json.JSONArray().put(folderId))
+            }
+            val multipart = MultipartBody.Builder()
+                .setType("multipart/related".toMediaType())
+                .addPart(meta.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .addPart(zipFile.asRequestBody("application/zip".toMediaType()))
+                .build()
+            val req = Request.Builder()
+                .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name")
+                .header("Authorization", "Bearer $token")
+                .post(multipart)
+                .build()
+            val pair = http.newCall(req).execute().use { resp ->
+                resp.code to resp.body?.string().orEmpty()
+            }
+            if (pair.first in 200..299) {
+                uploadedId = JSONObject(pair.second).getString("id")
+                break
+            } else if (pair.first == 404 && !retried) {
+                retried = true
+                settings.driveFolderId = ""
+                folderId = ensureBackupFolder(token, ignoreCache = true)
+            } else {
+                throw IllegalStateException("Ошибка загрузки на Drive: HTTP ${pair.first}")
+            }
         }
 
         // Rotate old backups beyond keepCount
@@ -220,16 +229,28 @@ class GoogleDriveClient(private val settings: SettingsStore) {
 
     fun listBackups(): Result<List<DriveBackupFile>> = runCatching {
         val token = ensureAccessToken().getOrThrow()
-        val folderId = ensureBackupFolder(token)
-        val q = URLEncoder.encode("'$folderId' in parents and trashed = false", "UTF-8")
-        val req = Request.Builder()
-            .url("https://www.googleapis.com/drive/v3/files?q=$q&orderBy=createdTime%20desc&fields=files(id,name,createdTime,size)")
-            .header("Authorization", "Bearer $token")
-            .build()
-        http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("Drive list error HTTP ${resp.code}")
-            val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("files") ?: return@use emptyList()
-            buildList {
+        var folderId = ensureBackupFolder(token)
+        var retried = false
+        while (true) {
+            val q = URLEncoder.encode("'$folderId' in parents and trashed = false", "UTF-8")
+            val req = Request.Builder()
+                .url("https://www.googleapis.com/drive/v3/files?q=$q&orderBy=createdTime%20desc&fields=files(id,name,createdTime,size)")
+                .header("Authorization", "Bearer $token")
+                .build()
+            val pair = http.newCall(req).execute().use { resp ->
+                resp.code to resp.body?.string().orEmpty()
+            }
+            if (pair.first == 404 && !retried) {
+                retried = true
+                settings.driveFolderId = ""
+                folderId = ensureBackupFolder(token, ignoreCache = true)
+                continue
+            }
+            if (pair.first !in 200..299) {
+                throw IllegalStateException("Drive list error HTTP ${pair.first}")
+            }
+            val arr = JSONObject(pair.second).optJSONArray("files") ?: return@runCatching emptyList()
+            return@runCatching buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
                     add(
@@ -243,6 +264,8 @@ class GoogleDriveClient(private val settings: SettingsStore) {
                 }
             }
         }
+        @Suppress("UNREACHABLE_CODE")
+        emptyList()
     }
 
     fun downloadBackup(fileId: String, dest: File): Result<File> = runCatching {
@@ -273,5 +296,13 @@ class GoogleDriveClient(private val settings: SettingsStore) {
         const val REDIRECT_URI = "ru.evilraider.upreinst://oauth2redirect"
         const val SCOPE = "https://www.googleapis.com/auth/drive.file"
         const val FOLDER_NAME = "UpReInst_Backups"
+        private val FOLDER_ID_REGEX = Regex("[A-Za-z0-9_\\-]+")
+
+        private val http: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(90, TimeUnit.SECONDS)
+                .build()
+        }
     }
 }

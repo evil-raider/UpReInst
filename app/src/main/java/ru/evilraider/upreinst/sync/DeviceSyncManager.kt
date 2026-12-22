@@ -40,7 +40,7 @@ class DeviceSyncManager(
             .toMutableMap()
         val unmatchedSeedsByName = allRecords
             .filter { it.id.startsWith("seed:") && it.entryType != EntryType.KERNELSU_MODULE }
-            .associateBy { it.displayName.lowercase().replace(Regex("[^a-zа-яё0-9]+"), "") }
+            .associateBy { it.displayName.lowercase().replace(LABEL_CLEAN_REGEX, "") }
             .toMutableMap()
         val existingByMod = allRecords
             .filter { it.packageOrModuleId.isNotBlank() && it.entryType == EntryType.KERNELSU_MODULE }
@@ -64,9 +64,10 @@ class DeviceSyncManager(
             if (pkg == context.packageName) continue
             seenAppPkgs.add(pkg)
             val label = pkgInfo.applicationInfo?.loadLabel(pm)?.toString()?.trim().orEmpty().ifBlank { pkg }
-            val labelKey = label.lowercase().replace(Regex("[^a-zа-яё0-9]+"), "")
+            val labelKey = label.lowercase().replace(LABEL_CLEAN_REGEX, "")
             val verName = pkgInfo.versionName.orEmpty()
             val verCode = getVersionCode(pkgInfo)
+            val pkgLastUpdateMs = pkgInfo.lastUpdateTime
             val detectedSource = detectInstallerSource(pm, pkg)
             val playAutoOff = playAutoUpdateOffMap[pkg]
             val directMatch = existingByPkg[pkg] ?: existingByPkgLower[pkg.lowercase()]
@@ -111,6 +112,7 @@ class DeviceSyncManager(
                 val changed = existing.packageOrModuleId != pkg ||
                     existing.installedVersion != verName ||
                     existing.installedVersionCode != verCode ||
+                    existing.installedUpdatedAtEpochMs != pkgLastUpdateMs ||
                     existing.installState != InstallState.INSTALLED ||
                     existing.sourceType != upgradedSource ||
                     existing.sourceUrl != upgradedUrl ||
@@ -122,6 +124,7 @@ class DeviceSyncManager(
                         displayName = existing.displayName.ifBlank { label },
                         installedVersion = verName,
                         installedVersionCode = verCode,
+                        installedUpdatedAtEpochMs = pkgLastUpdateMs,
                         installState = InstallState.INSTALLED,
                         sourceType = upgradedSource,
                         sourceUrl = upgradedUrl,
@@ -141,6 +144,10 @@ class DeviceSyncManager(
                 val finalSource = if (detectedSource == SourceType.UNKNOWN) SourceType.FOUR_PDA else detectedSource
                 val url = buildStoreUrl(finalSource, pkg)
                 val isModDefault = finalSource == SourceType.FOUR_PDA
+                val initialPolicy = when {
+                    finalSource == SourceType.GOOGLE_PLAY && playAutoOff != true -> UpdatePolicy.STORE_AUTO
+                    else -> UpdatePolicy.MANUAL
+                }
                 val newRec = AppRecord(
                     id = "app:$pkg",
                     displayName = label,
@@ -148,9 +155,10 @@ class DeviceSyncManager(
                     entryType = EntryType.APP,
                     sourceType = finalSource,
                     sourceUrl = url,
-                    updatePolicy = UpdatePolicy.MANUAL,
+                    updatePolicy = initialPolicy,
                     installedVersion = verName,
                     installedVersionCode = verCode,
+                    installedUpdatedAtEpochMs = pkgLastUpdateMs,
                     installState = InstallState.INSTALLED,
                     playAutoUpdateDisabled = finalSource == SourceType.GOOGLE_PLAY && (playAutoOff == true),
                     needsManualReview = isModDefault,
@@ -276,6 +284,7 @@ class DeviceSyncManager(
         val label = info.applicationInfo?.loadLabel(pm)?.toString()?.trim().orEmpty().ifBlank { pkg }
         val verName = info.versionName.orEmpty()
         val verCode = getVersionCode(info)
+        val lastUpdateMs = info.lastUpdateTime
         val detected = detectInstallerSource(pm, pkg)
         val existing = db.getByPackageOrModuleId(pkg)
 
@@ -291,6 +300,7 @@ class DeviceSyncManager(
                 existing.copy(
                     installedVersion = verName,
                     installedVersionCode = verCode,
+                    installedUpdatedAtEpochMs = lastUpdateMs,
                     installState = InstallState.INSTALLED,
                     sourceType = newSource,
                     sourceUrl = newUrl,
@@ -305,6 +315,7 @@ class DeviceSyncManager(
             // Default unknown-installer apps to 4PDA mod per user workflow
             val finalSource = if (detected == SourceType.UNKNOWN) SourceType.FOUR_PDA else detected
             val isModDefault = finalSource == SourceType.FOUR_PDA
+            val initialPolicy = if (finalSource == SourceType.GOOGLE_PLAY) UpdatePolicy.STORE_AUTO else UpdatePolicy.MANUAL
             db.upsert(
                 AppRecord(
                     id = "app:$pkg",
@@ -313,9 +324,10 @@ class DeviceSyncManager(
                     entryType = EntryType.APP,
                     sourceType = finalSource,
                     sourceUrl = buildStoreUrl(finalSource, pkg),
-                    updatePolicy = UpdatePolicy.MANUAL,
+                    updatePolicy = initialPolicy,
                     installedVersion = verName,
                     installedVersionCode = verCode,
+                    installedUpdatedAtEpochMs = lastUpdateMs,
                     installState = InstallState.INSTALLED,
                     needsManualReview = isModDefault,
                     manualReason = if (isModDefault) "Мод (4PDA) — укажи тему" else "",
@@ -374,6 +386,7 @@ class DeviceSyncManager(
                 val label = info.applicationInfo?.loadLabel(pm)?.toString()?.trim().orEmpty().ifBlank { targetId }
                 val verName = info.versionName.orEmpty()
                 val verCode = getVersionCode(info)
+                val lastUpdateMs = info.lastUpdateTime
                 val detected = detectInstallerSource(pm, targetId)
                 val upgradedSource = if (record.sourceType == SourceType.UNKNOWN &&
                     detected != SourceType.UNKNOWN
@@ -393,6 +406,7 @@ class DeviceSyncManager(
                     displayName = record.displayName.ifBlank { label },
                     installedVersion = verName,
                     installedVersionCode = verCode,
+                    installedUpdatedAtEpochMs = lastUpdateMs,
                     installState = InstallState.INSTALLED,
                     sourceType = upgradedSource,
                     sourceUrl = upgradedUrl,
@@ -455,4 +469,8 @@ class DeviceSyncManager(
     private fun getVersionCode(pi: PackageInfo): Long =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pi.longVersionCode
         else @Suppress("DEPRECATION") pi.versionCode.toLong()
+
+    companion object {
+        private val LABEL_CLEAN_REGEX = Regex("[^a-zа-яё0-9]+")
+    }
 }
