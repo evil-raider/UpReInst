@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
@@ -59,6 +60,17 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             requireContext(), android.R.layout.simple_spinner_dropdown_item, policies.map { it.label }
         )
 
+        b.spinnerSourceType.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val selected = sourceTypes.getOrElse(position) { SourceType.UNKNOWN }
+                b.checkNoPlayAutoUpdate.visibility =
+                    if (selected == SourceType.GOOGLE_PLAY || b.checkNoPlayAutoUpdate.isChecked) View.VISIBLE
+                    else View.GONE
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
         if (rec != null) {
             // App title itself is a compact bordered button that opens the record's link
             b.btnSheetTitleOpen.text = rec.displayName + if (rec.effectiveOpenUrl().isNotBlank()) "  ↗" else ""
@@ -75,6 +87,8 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
                 if (rec.installedVersion.isNotBlank()) add("Уст.: ${rec.installedVersion}")
                 if (rec.latestVersion.isNotBlank()) add("Посл.: ${rec.latestVersion}")
                 if (rec.latestUpstreamVersion.isNotBlank()) add("Апстрим: ${rec.latestUpstreamVersion}")
+                if (rec.isPlayAutoUpdateOff) add("Нет автообн. в GPlay")
+                if (rec.customRule?.enabled == true) add("Правило: вкл.")
                 if (rec.manualReason.isNotBlank()) add("Причина: ${rec.manualReason}")
                 if (rec.lastError.isNotBlank()) add("Ошибка: ${rec.lastError}")
                 if (rec.deferredUntilManualCycle) add("Отложено до след. ревизии")
@@ -85,6 +99,9 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             b.spinnerEntryType.setSelection(entryTypes.indexOf(rec.entryType).coerceAtLeast(0))
             b.spinnerSourceType.setSelection(sourceTypes.indexOf(rec.sourceType).coerceAtLeast(0))
             b.spinnerPolicy.setSelection(policies.indexOf(rec.updatePolicy).coerceAtLeast(0))
+            b.checkNoPlayAutoUpdate.isChecked = rec.playAutoUpdateDisabled
+            b.checkNoPlayAutoUpdate.visibility =
+                if (rec.sourceType == SourceType.GOOGLE_PLAY || rec.playAutoUpdateDisabled) View.VISIBLE else View.GONE
             b.editSourceUrl.setText(rec.sourceUrl)
             b.editBackupUrl.setText(rec.backupSourceUrl)
             b.editUpstreamRepo.setText(rec.upstreamRepo)
@@ -98,6 +115,12 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
                     val url = rec.upstreamCompareUrl()
                     if (url.isNotBlank()) LinkLauncher.openUrl(requireContext(), url)
                 }
+            }
+            b.btnSheetCapture.setOnClickListener {
+                val formRec = buildRecordFromForm(rec.id)
+                app.db.upsert(formRec)
+                val url = formRec.effectiveOpenUrl().ifBlank { "https://4pda.to/forum/" }
+                startActivity(SourceCaptureActivity.createIntent(requireContext(), formRec.id, url))
             }
             b.btnSheetDefer.text = if (rec.deferredUntilManualCycle) "Вернуть" else "Отложить"
             b.btnSheetCheck.setOnClickListener {
@@ -157,12 +180,14 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             b.sheetStatus.text = "Укажи имя, пакет и источник"
             b.btnSheetCheck.visibility = View.GONE
             b.btnSheetInstall.visibility = View.GONE
+            b.btnSheetCapture.visibility = View.GONE
             b.btnSheetDefer.visibility = View.GONE
             b.btnSheetDelete.visibility = View.GONE
             b.spinnerSourceType.setSelection(sourceTypes.indexOf(SourceType.GITHUB))
         }
 
         b.btnSheetSave.setOnClickListener {
+            val isNew = existing == null
             val savedId = existing?.id ?: "custom:${UUID.randomUUID().toString().take(8)}"
             val record = buildRecordFromForm(savedId)
             if (record.displayName.isBlank()) {
@@ -170,8 +195,17 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
                 return@setOnClickListener
             }
             app.db.upsert(record)
-            toast("Сохранено")
-            dismissAllowingStateLoss()
+            val openUrl = record.effectiveOpenUrl()
+            val shouldOfferCapture = isNew && openUrl.startsWith("http", ignoreCase = true) &&
+                record.sourceType != SourceType.GOOGLE_PLAY
+            if (shouldOfferCapture) {
+                val ctx = requireContext()
+                dismissAllowingStateLoss()
+                ctx.startActivity(SourceCaptureActivity.createIntent(ctx, record.id, openUrl))
+            } else {
+                toast("Сохранено")
+                dismissAllowingStateLoss()
+            }
         }
     }
 
@@ -189,6 +223,7 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
         val pkgId = base?.packageOrModuleId ?: b.editPackage.text?.toString()?.trim().orEmpty()
         val isFork = entryType == EntryType.LLM_FORK || upRepo.isNotBlank()
         val sourceFixed = base != null && base.sourceType == SourceType.UNKNOWN && sourceType != SourceType.UNKNOWN
+        val noPlayAuto = sourceType == SourceType.GOOGLE_PLAY && b.checkNoPlayAutoUpdate.isChecked
 
         return (base ?: AppRecord(id = id, displayName = "")).copy(
             id = id,
@@ -207,7 +242,8 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             note = b.editNote.text?.toString()?.trim().orEmpty(),
             installState = base?.installState ?: InstallState.UNKNOWN,
             needsManualReview = if (sourceFixed) false else (base?.needsManualReview ?: false),
-            manualReason = if (sourceFixed) "" else base?.manualReason.orEmpty()
+            manualReason = if (sourceFixed) "" else base?.manualReason.orEmpty(),
+            playAutoUpdateDisabled = noPlayAuto
         )
     }
 

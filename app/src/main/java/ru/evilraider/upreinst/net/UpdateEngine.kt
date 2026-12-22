@@ -13,6 +13,9 @@ import ru.evilraider.upreinst.sync.DeviceSyncManager
 import ru.evilraider.upreinst.util.AppLog
 import ru.evilraider.upreinst.util.VersionComparator
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicInteger
 
 data class AutoUpdateCycleResult(
     val checked: Int,
@@ -29,12 +32,13 @@ class UpdateEngine(
     private val downloadDir: File
         get() = File(context.cacheDir, "downloads").apply { mkdirs() }
 
-    fun checkRecord(record: AppRecord): AppRecord {
+    fun checkRecord(record: AppRecord, persist: Boolean = true): AppRecord {
         if (record.updatePolicy == UpdatePolicy.FREEZE) {
             return record.copy(lastCheckedAtEpochMs = System.currentTimeMillis())
         }
         val now = System.currentTimeMillis()
         var updated = record.copy(lastCheckedAtEpochMs = now)
+        var forkPublishedAt = ""
 
         when (record.sourceType) {
             SourceType.GITHUB -> {
@@ -64,6 +68,7 @@ class UpdateEngine(
                         }
                     }
                     relRes.onSuccess { rel ->
+                        forkPublishedAt = rel.publishedAt
                         val isNewer = record.installState != InstallState.INSTALLED ||
                             record.installedVersion.isBlank() ||
                             VersionComparator.isNewer(rel.tag, record.installedVersion)
@@ -187,7 +192,40 @@ class UpdateEngine(
                 }
             }
 
-            SourceType.CUSTOM_URL, SourceType.GOOGLE_PLAY, SourceType.UNKNOWN -> {
+            SourceType.CUSTOM_URL -> {
+                val customRule = record.customRule?.takeIf { it.enabled && it.hasHtmlSelectors() }
+                val url = record.effectiveOpenUrl()
+                if (customRule != null && url.isNotBlank()) {
+                    SourceClients.checkHtmlWithCustomRule(url, customRule, settings.fourPdaCookie)
+                        .onSuccess { res ->
+                            if (res.error != null) {
+                                updated = updated.copy(lastError = "Правило: ${res.error}")
+                            } else {
+                                val ver = res.version.orEmpty()
+                                val dl = res.downloadUrl.orEmpty()
+                                val isNewer = ver.isNotBlank() && (
+                                    record.installedVersion.isBlank() ||
+                                        VersionComparator.isNewer(ver, record.installedVersion)
+                                    )
+                                updated = updated.copy(
+                                    latestVersion = ver.ifBlank { updated.latestVersion },
+                                    latestAssetUrl = dl.ifBlank { updated.latestAssetUrl },
+                                    latestPostUrl = res.postUrl.orEmpty().ifBlank { updated.latestPostUrl },
+                                    hasAutoUpdateReady = isNewer && dl.isNotBlank() &&
+                                        record.updatePolicy == UpdatePolicy.AUTO,
+                                    needsManualReview = isNewer && (dl.isBlank() || record.updatePolicy == UpdatePolicy.MANUAL),
+                                    manualReason = if (isNewer) "Правило: $ver" else "",
+                                    lastError = ""
+                                )
+                            }
+                        }
+                        .onFailure { err ->
+                            updated = updated.copy(lastError = "Правило: ${err.message}")
+                        }
+                }
+            }
+
+            SourceType.GOOGLE_PLAY, SourceType.UNKNOWN -> {
                 if (record.sourceType == SourceType.UNKNOWN) {
                     updated = updated.copy(
                         needsManualReview = true,
@@ -210,7 +248,12 @@ class UpdateEngine(
                     val baseline = updated.latestForkVersion
                         .ifBlank { updated.latestVersion }
                         .ifBlank { updated.installedVersion }
-                    val upNewer = baseline.isBlank() || VersionComparator.isNewer(upRel.tag, baseline)
+                    val upNewer = VersionComparator.isUpstreamNewer(
+                        upstreamTag = upRel.tag,
+                        forkTag = baseline,
+                        upstreamPublishedAt = upRel.publishedAt,
+                        forkPublishedAt = forkPublishedAt
+                    )
                     updated = updated.copy(
                         latestUpstreamVersion = upRel.tag,
                         upstreamUpdateAvailable = upNewer,
@@ -225,13 +268,71 @@ class UpdateEngine(
             }
         }
 
-        db.upsert(updated)
+        if (persist) db.upsert(updated)
         return updated
     }
 
-    fun checkAll(): List<AppRecord> {
+    fun checkAll(onProgress: ((done: Int, total: Int) -> Unit)? = null): List<AppRecord> {
         val all = db.getAllRecords()
-        return all.map { checkRecord(it) }
+        val checkable = all.filter { needsNetworkCheck(it) }
+        val skipped = all.filterNot { needsNetworkCheck(it) }
+        if (checkable.isEmpty()) {
+            onProgress?.invoke(0, 0)
+            return all
+        }
+
+        val total = checkable.size
+        val done = AtomicInteger(0)
+        onProgress?.invoke(0, total)
+
+        val pool = Executors.newFixedThreadPool(CHECK_PARALLELISM)
+        val updatedResults = try {
+            val futures: List<Future<AppRecord>> = checkable.map { rec ->
+                pool.submit<AppRecord> {
+                    val res = runCatching { checkRecord(rec, persist = false) }
+                        .getOrElse { err -> rec.copy(lastError = err.message ?: "Ошибка проверки") }
+                    val curDone = done.incrementAndGet()
+                    onProgress?.invoke(curDone, total)
+                    res
+                }
+            }
+            futures.mapIndexed { idx, f ->
+                runCatching { f.get() }.getOrElse { err ->
+                    checkable[idx].copy(lastError = err.message ?: "Ошибка проверки")
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+
+        if (updatedResults.isNotEmpty()) {
+            db.upsertAll(updatedResults)
+        }
+        return updatedResults + skipped
+    }
+
+    companion object {
+        private const val CHECK_PARALLELISM = 6
+
+        fun needsNetworkCheck(record: AppRecord): Boolean {
+            if (record.updatePolicy == UpdatePolicy.FREEZE) return false
+            if (record.upstreamRepo.isNotBlank()) return true
+            if (record.customRule?.enabled == true &&
+                record.customRule.hasHtmlSelectors() &&
+                record.effectiveOpenUrl().isNotBlank()
+            ) return true
+            return when (record.sourceType) {
+                SourceType.GITHUB,
+                SourceType.KERNELSU_REPO,
+                SourceType.RUSTORE,
+                SourceType.FOUR_PDA,
+                SourceType.TELEGRAM,
+                SourceType.DIRECT_APK -> true
+                SourceType.GOOGLE_PLAY,
+                SourceType.CUSTOM_URL,
+                SourceType.UNKNOWN -> false
+            }
+        }
     }
 
     /**

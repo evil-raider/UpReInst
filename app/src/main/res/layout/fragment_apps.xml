@@ -202,6 +202,68 @@
         android:text="0"
         android:textSize="10.5sp" />
 
+    <!-- Sticky column headers matching item_app_row.xml -->
+    <LinearLayout
+        android:id="@+id/listHeader"
+        android:layout_width="match_parent"
+        android:layout_height="22dp"
+        android:background="?attr/colorSurfaceVariant"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="8dp">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="38dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:alpha="0.72"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Приложение · пакет · инфо"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="48dp"
+            android:layout_height="wrap_content"
+            android:alpha="0.72"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="Статус"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="30dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="3dp"
+            android:alpha="0.72"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="Откр"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="30dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="3dp"
+            android:alpha="0.72"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="↓/↻"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:alpha="0.14"
+        android:background="?android:attr/listDivider" />
+
     <!-- Maximized list area with pull-to-refresh -->
     <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
         android:id="@+id/swipeRefresh"

@@ -8,7 +8,9 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.FileProvider
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +21,7 @@ import ru.evilraider.upreinst.UpReInstApp
 import ru.evilraider.upreinst.backup.BackupManager
 import ru.evilraider.upreinst.backup.GoogleDriveClient
 import ru.evilraider.upreinst.data.QueueMode
+import ru.evilraider.upreinst.data.RulePackManager
 import ru.evilraider.upreinst.databinding.FragmentSettingsBinding
 import ru.evilraider.upreinst.net.UpdateEngine
 import ru.evilraider.upreinst.sync.DeviceSyncManager
@@ -36,6 +39,12 @@ class SettingsFragment : Fragment() {
     private val b get() = _binding!!
 
     private val dateFmt = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault())
+
+    private val importRulesLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) importRulesFromUri(uri)
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -115,6 +124,12 @@ class SettingsFragment : Fragment() {
         b.btnFourPdaLogin.setOnClickListener {
             startActivity(Intent(requireContext(), FourPdaLoginActivity::class.java))
         }
+        b.btnImportRules.setOnClickListener {
+            importRulesLauncher.launch(arrayOf("application/json", "application/zip", "text/plain", "*/*"))
+        }
+        b.btnExportRules.setOnClickListener {
+            exportRulesToShare(app)
+        }
         b.btnShowLog.setOnClickListener {
             AlertDialog.Builder(requireContext())
                 .setTitle("Лог UpReInst")
@@ -144,6 +159,48 @@ class SettingsFragment : Fragment() {
         }
         b.btnDriveGuide.setOnClickListener { showDriveGuideDialog() }
         b.btnSaveSettings.setOnClickListener { saveSettings(app, silent = false) }
+    }
+
+    private fun importRulesFromUri(uri: Uri) {
+        val app = requireActivity().application as UpReInstApp
+        runBusy("Импорт правил…") {
+            val cr = requireContext().contentResolver
+            val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw IllegalStateException("Не удалось прочитать файл")
+            val name = uri.lastPathSegment.orEmpty()
+            val rules = RulePackManager.parseRulePackBytes(bytes, name).getOrThrow()
+            val summary = RulePackManager.importRulesIntoDb(rules, app.db)
+            AppLog.log("Rules", "import updated=${summary.updatedCount} created=${summary.createdCount} skipped=${summary.skippedCount}")
+            buildString {
+                append("Правила: обн. ${summary.updatedCount}, нов. ${summary.createdCount}")
+                if (summary.skippedCount > 0) append(", проп. ${summary.skippedCount}")
+                if (summary.affectedNames.isNotEmpty()) {
+                    append("\n")
+                    append(summary.affectedNames.take(5).joinToString(", "))
+                }
+            }
+        }
+    }
+
+    private fun exportRulesToShare(app: UpReInstApp) {
+        val withRules = app.db.getAllRecords().filter { it.customRule != null }
+        if (withRules.isEmpty()) {
+            toast("Пока нет импортированных правил для экспорта")
+            return
+        }
+        val json = RulePackManager.exportRulesJson(withRules)
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+        val outFile = File(File(requireContext().cacheDir, "exports"), "UpReInst_rules_$stamp.json")
+        outFile.parentFile?.mkdirs()
+        outFile.writeText(json, Charsets.UTF_8)
+        val uri = FileProvider.getUriForFile(requireContext(), "${requireContext().packageName}.fileprovider", outFile)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, outFile.name)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(shareIntent, "Экспорт правил (${withRules.size} шт.)"))
     }
 
     override fun onResume() {
@@ -190,10 +247,12 @@ class SettingsFragment : Fragment() {
         val s = app.settings
         fun fmt(ts: Long) = if (ts > 0L) dateFmt.format(Date(ts)) else "—"
         val localCount = BackupManager(app, app.db, s).listLocalBackups().size
+        val ruleCount = app.db.getAllRecords().count { it.customRule?.enabled == true }
         b.statusSummary.text =
             "Автообн.: ${fmt(s.lastAutoUpdateEpochMs)} • Ручн.: ${fmt(s.lastManualNotifyEpochMs)}\n" +
             "Бэкап: ${fmt(s.lastBackupEpochMs)} (лок. $localCount/${s.backupKeepCount}) • Drive: ${fmt(s.lastDriveBackupEpochMs)}\n" +
-            "4PDA куки: ${if (s.fourPdaCookie.isNotBlank()) "сохранены" else "нет"} • ABI: ${s.preferredAbi} • Overlay: ${if (app.queueManager.canDrawOverlays()) "OK" else "нет права"}"
+            "4PDA куки: ${if (s.fourPdaCookie.isNotBlank()) "сохранены" else "нет"} • Правила: $ruleCount • ABI: ${s.preferredAbi}\n" +
+            "Overlay: ${if (app.queueManager.canDrawOverlays()) "OK" else "нет права"}"
         b.driveStatusText.text = if (s.isDriveConnected()) {
             "Подключён: ${s.driveConnectedEmail.ifBlank { "OAuth OK" }}"
         } else {

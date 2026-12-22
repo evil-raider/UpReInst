@@ -48,6 +48,12 @@
             android:label="@string/title_4pda_login"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".ui.SourceCaptureActivity"
+            android:exported="false"
+            android:label="Снимок страницы"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".queue.FloatingPauseService"
             android:exported="false"

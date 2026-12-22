@@ -1,0 +1,423 @@
+package ru.evilraider.upreinst.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+import ru.evilraider.upreinst.util.VersionComparator
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.net.URI
+import java.time.Instant
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+/**
+ * Declarative per-app parsing rule that can be created externally from a captured HTML snapshot
+ * archive and imported back into UpReInst as a `.json` or `.zip` file without rebuilding the app.
+ */
+data class ParserRule(
+    val schemaVersion: Int = SCHEMA_VERSION,
+    val targetRecordId: String = "",
+    val packageOrModuleId: String = "",
+    val displayName: String = "",
+    val sourceType: SourceType? = null,
+    val entryType: EntryType? = null,
+    val updatePolicy: UpdatePolicy? = null,
+    val sourceUrl: String = "",
+    val backupSourceUrl: String = "",
+    val upstreamRepo: String = "",
+    val assetRegex: String = "",
+    val fourPdaKeyword: String = "",
+    val scopeKeyword: String = "",
+    val scopeBeforeChars: Int = 600,
+    val scopeAfterChars: Int = 4000,
+    val versionRegex: String = "",
+    val downloadUrlRegex: String = "",
+    val postUrlRegex: String = "",
+    val charset: String = "",
+    val enabled: Boolean = true,
+    val note: String = ""
+) {
+    fun hasHtmlSelectors(): Boolean =
+        versionRegex.isNotBlank() ||
+            downloadUrlRegex.isNotBlank() ||
+            postUrlRegex.isNotBlank() ||
+            scopeKeyword.isNotBlank()
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("schemaVersion", schemaVersion)
+        put("targetRecordId", targetRecordId)
+        put("packageOrModuleId", packageOrModuleId)
+        put("displayName", displayName)
+        if (sourceType != null) put("sourceType", sourceType.name)
+        if (entryType != null) put("entryType", entryType.name)
+        if (updatePolicy != null) put("updatePolicy", updatePolicy.name)
+        put("sourceUrl", sourceUrl)
+        put("backupSourceUrl", backupSourceUrl)
+        put("upstreamRepo", upstreamRepo)
+        put("assetRegex", assetRegex)
+        put("fourPdaKeyword", fourPdaKeyword)
+        put("scopeKeyword", scopeKeyword)
+        put("scopeBeforeChars", scopeBeforeChars)
+        put("scopeAfterChars", scopeAfterChars)
+        put("versionRegex", versionRegex)
+        put("downloadUrlRegex", downloadUrlRegex)
+        put("postUrlRegex", postUrlRegex)
+        put("charset", charset)
+        put("enabled", enabled)
+        put("note", note)
+    }
+
+    companion object {
+        const val SCHEMA_VERSION = 1
+
+        fun fromJson(obj: JSONObject): ParserRule {
+            val rawSource = obj.optString("sourceType").trim()
+            val rawEntry = obj.optString("entryType").trim()
+            val rawPolicy = obj.optString("updatePolicy").trim()
+            return ParserRule(
+                schemaVersion = obj.optInt("schemaVersion", SCHEMA_VERSION),
+                targetRecordId = obj.optString("targetRecordId").trim(),
+                packageOrModuleId = obj.optString("packageOrModuleId").trim(),
+                displayName = obj.optString("displayName").trim(),
+                sourceType = rawSource.takeIf { it.isNotBlank() }?.let { SourceType.fromName(it) },
+                entryType = rawEntry.takeIf { it.isNotBlank() }?.let { EntryType.fromName(it) },
+                updatePolicy = rawPolicy.takeIf { it.isNotBlank() }?.let { UpdatePolicy.fromName(it) },
+                sourceUrl = obj.optString("sourceUrl").trim(),
+                backupSourceUrl = obj.optString("backupSourceUrl").trim(),
+                upstreamRepo = obj.optString("upstreamRepo").trim(),
+                assetRegex = obj.optString("assetRegex").trim(),
+                fourPdaKeyword = obj.optString("fourPdaKeyword").trim(),
+                scopeKeyword = obj.optString("scopeKeyword").trim(),
+                scopeBeforeChars = obj.optInt("scopeBeforeChars", 600).coerceIn(0, 50_000),
+                scopeAfterChars = obj.optInt("scopeAfterChars", 4000).coerceIn(100, 200_000),
+                versionRegex = obj.optString("versionRegex").trim(),
+                downloadUrlRegex = obj.optString("downloadUrlRegex").trim(),
+                postUrlRegex = obj.optString("postUrlRegex").trim(),
+                charset = obj.optString("charset").trim(),
+                enabled = obj.optBoolean("enabled", true),
+                note = obj.optString("note").trim()
+            )
+        }
+    }
+}
+
+data class RuleParseResult(
+    val version: String?,
+    val downloadUrl: String?,
+    val postUrl: String?,
+    val error: String? = null
+)
+
+data class RuleImportSummary(
+    val updatedCount: Int,
+    val createdCount: Int,
+    val skippedCount: Int,
+    val affectedNames: List<String>
+)
+
+object RuleEngine {
+
+    private val HREF_REGEX = Regex("""href\s*=\s*["']([^"'<>#]+)["']""", RegexOption.IGNORE_CASE)
+    private val FOUR_PDA_DL_REGEX = Regex(
+        """((?:https?:)?//4pda\.to/forum/dl/post/\d+/[^"'\s<>]+\.(?:apk|zip))""",
+        RegexOption.IGNORE_CASE
+    )
+    private val GITHUB_REPO_REGEX = Regex(
+        """https?://github\.com/[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+(?:/releases[^\s"'<>]*)?""",
+        RegexOption.IGNORE_CASE
+    )
+    private val TG_LINK_REGEX = Regex("""https?://t\.me/[A-Za-z0-9_+]+(?:/\d+)?""", RegexOption.IGNORE_CASE)
+
+    fun applyHtmlRule(html: String, baseUrl: String, rule: ParserRule): RuleParseResult {
+        if (html.isBlank()) return RuleParseResult(null, null, null, "Пустой HTML")
+
+        val keyword = rule.scopeKeyword.ifBlank { rule.fourPdaKeyword }
+        val scope = if (keyword.isNotBlank()) {
+            val idx = html.indexOf(keyword, ignoreCase = true)
+            if (idx < 0) return RuleParseResult(null, null, null, "Ключ «$keyword» не найден")
+            val start = (idx - rule.scopeBeforeChars).coerceAtLeast(0)
+            val end = (idx + rule.scopeAfterChars).coerceAtMost(html.length)
+            html.substring(start, end)
+        } else {
+            html.take(200_000)
+        }
+
+        val dlUrl = if (rule.downloadUrlRegex.isNotBlank()) {
+            val rx = runCatching { Regex(rule.downloadUrlRegex, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)) }
+                .getOrElse { return RuleParseResult(null, null, null, "Некорректный downloadUrlRegex: ${it.message}") }
+            extractFirstMatch(rx, scope)?.let { normalizeUrl(it, baseUrl) }
+        } else null
+
+        val postUrl = if (rule.postUrlRegex.isNotBlank()) {
+            val rx = runCatching { Regex(rule.postUrlRegex, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)) }
+                .getOrElse { return RuleParseResult(null, null, null, "Некорректный postUrlRegex: ${it.message}") }
+            extractFirstMatch(rx, scope)?.let { normalizeUrl(it, baseUrl) }
+        } else null
+
+        val version = if (rule.versionRegex.isNotBlank()) {
+            val rx = runCatching { Regex(rule.versionRegex, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)) }
+                .getOrElse { return RuleParseResult(null, null, null, "Некорректный versionRegex: ${it.message}") }
+            extractFirstMatch(rx, scope)?.trim()
+        } else {
+            val plain = scope.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ")
+            VersionComparator.extractFirstVersion(dlUrl?.substringAfterLast("/") ?: plain)
+                ?: VersionComparator.extractFirstVersion(plain)
+        }
+
+        return RuleParseResult(version = version, downloadUrl = dlUrl, postUrl = postUrl)
+    }
+
+    fun extractSampleCandidates(html: String, baseUrl: String): JSONObject {
+        val attachments = linkedSetOf<String>()
+        val fourPdaDls = linkedSetOf<String>()
+        val githubLinks = linkedSetOf<String>()
+        val telegramLinks = linkedSetOf<String>()
+
+        for (m in FOUR_PDA_DL_REGEX.findAll(html)) {
+            if (fourPdaDls.size >= 40) break
+            fourPdaDls.add(normalizeUrl(m.groupValues[1], baseUrl))
+        }
+        for (m in HREF_REGEX.findAll(html)) {
+            val raw = m.groupValues[1].trim()
+            if (raw.endsWith(".apk", ignoreCase = true) ||
+                raw.endsWith(".zip", ignoreCase = true) ||
+                raw.contains("/releases/download/", ignoreCase = true)
+            ) {
+                if (attachments.size < 40) attachments.add(normalizeUrl(raw, baseUrl))
+            }
+        }
+        for (m in GITHUB_REPO_REGEX.findAll(html)) {
+            if (githubLinks.size >= 25) break
+            githubLinks.add(m.value)
+        }
+        for (m in TG_LINK_REGEX.findAll(html)) {
+            if (telegramLinks.size >= 25) break
+            telegramLinks.add(m.value)
+        }
+
+        return JSONObject().apply {
+            put("fourPdaDownloads", JSONArray(fourPdaDls.toList()))
+            put("directFiles", JSONArray(attachments.toList()))
+            put("githubLinks", JSONArray(githubLinks.toList()))
+            put("telegramLinks", JSONArray(telegramLinks.toList()))
+        }
+    }
+
+    private fun extractFirstMatch(regex: Regex, input: String): String? {
+        val m = regex.find(input) ?: return null
+        return if (m.groupValues.size > 1 && m.groupValues[1].isNotBlank()) {
+            m.groupValues[1]
+        } else {
+            m.value
+        }
+    }
+
+    internal fun normalizeUrl(raw: String, baseUrl: String): String {
+        val decoded = raw.trim().replace("&amp;", "&")
+        if (decoded.startsWith("http://", ignoreCase = true) ||
+            decoded.startsWith("https://", ignoreCase = true)
+        ) return decoded
+        if (decoded.startsWith("//")) return "https:$decoded"
+        return runCatching {
+            if (baseUrl.isNotBlank()) URI(baseUrl).resolve(decoded).toString() else decoded
+        }.getOrDefault(decoded)
+    }
+}
+
+object RulePackManager {
+
+    private val IGNORED_ZIP_JSON = setOf("metadata.json", "candidates.json", "rule_template.json")
+
+    fun exportSampleArchive(
+        record: AppRecord,
+        capturedUrl: String,
+        pageTitle: String,
+        html: String,
+        outZip: File
+    ): File {
+        outZip.parentFile?.mkdirs()
+        val metadata = JSONObject().apply {
+            put("schemaVersion", ParserRule.SCHEMA_VERSION)
+            put("capturedAt", Instant.now().toString())
+            put("capturedUrl", capturedUrl)
+            put("pageTitle", pageTitle)
+            put("htmlBytes", html.toByteArray(Charsets.UTF_8).size)
+            put("record", record.toJson())
+        }
+        val candidates = RuleEngine.extractSampleCandidates(html, capturedUrl)
+        val template = ParserRule(
+            targetRecordId = record.id,
+            packageOrModuleId = record.packageOrModuleId,
+            displayName = record.displayName,
+            sourceType = record.sourceType,
+            entryType = record.entryType,
+            updatePolicy = record.updatePolicy,
+            sourceUrl = capturedUrl.ifBlank { record.sourceUrl },
+            backupSourceUrl = record.backupSourceUrl,
+            upstreamRepo = record.upstreamRepo,
+            assetRegex = record.assetRegex,
+            fourPdaKeyword = record.fourPdaKeyword,
+            scopeKeyword = record.fourPdaKeyword,
+            charset = if (capturedUrl.contains("4pda.to", ignoreCase = true)) "windows-1251" else "utf-8",
+            enabled = true,
+            note = record.note
+        ).toJson()
+
+        ZipOutputStream(outZip.outputStream()).use { zos ->
+            writeZipEntry(zos, "metadata.json", metadata.toString(2))
+            writeZipEntry(zos, "candidates.json", candidates.toString(2))
+            writeZipEntry(zos, "rule_template.json", template.toString(2))
+            writeZipEntry(zos, "page.html", html)
+        }
+        return outZip
+    }
+
+    fun exportRulesJson(records: List<AppRecord>): String {
+        val rules = records.mapNotNull { rec ->
+            rec.customRule?.copy(
+                targetRecordId = rec.id,
+                packageOrModuleId = rec.packageOrModuleId.ifBlank { rec.customRule.packageOrModuleId },
+                displayName = rec.displayName.ifBlank { rec.customRule.displayName }
+            )?.toJson()
+        }
+        return JSONObject().apply {
+            put("schemaVersion", ParserRule.SCHEMA_VERSION)
+            put("exportedAt", Instant.now().toString())
+            put("rules", JSONArray(rules))
+        }.toString(2)
+    }
+
+    fun parseRulePackBytes(bytes: ByteArray, fileName: String = ""): Result<List<ParserRule>> = runCatching {
+        val isZip = fileName.endsWith(".zip", ignoreCase = true) ||
+            (bytes.size >= 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte())
+        if (isZip) {
+            val rules = mutableListOf<ParserRule>()
+            ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
+                while (true) {
+                    val entry = zis.nextEntry ?: break
+                    val baseName = entry.name.substringAfterLast('/').lowercase()
+                    if (!entry.isDirectory && baseName.endsWith(".json") && baseName !in IGNORED_ZIP_JSON) {
+                        val content = zis.readBytes().toString(Charsets.UTF_8)
+                        rules.addAll(parseRulesJson(content))
+                    }
+                    zis.closeEntry()
+                }
+            }
+            if (rules.isEmpty()) {
+                throw IllegalStateException("В ZIP не найдены файлы правил (rule.json / rules.json)")
+            }
+            rules
+        } else {
+            val text = bytes.toString(Charsets.UTF_8)
+            val parsed = parseRulesJson(text)
+            if (parsed.isEmpty()) throw IllegalStateException("Файл не содержит правил")
+            parsed
+        }
+    }
+
+    fun parseRulesJson(jsonText: String): List<ParserRule> {
+        val trimmed = jsonText.trim()
+        if (trimmed.isBlank()) return emptyList()
+        if (trimmed.startsWith("[")) {
+            val arr = JSONArray(trimmed)
+            return (0 until arr.length()).mapNotNull { i ->
+                arr.optJSONObject(i)?.let { ParserRule.fromJson(it) }
+            }
+        }
+        val obj = JSONObject(trimmed)
+        val arr = obj.optJSONArray("rules")
+        if (arr != null) {
+            return (0 until arr.length()).mapNotNull { i ->
+                arr.optJSONObject(i)?.let { ParserRule.fromJson(it) }
+            }
+        }
+        return listOf(ParserRule.fromJson(obj))
+    }
+
+    fun importRulesIntoDb(rules: List<ParserRule>, db: AppDatabase): RuleImportSummary {
+        val current = db.getAllRecords().toMutableList()
+        val toUpsert = mutableListOf<AppRecord>()
+        var updated = 0
+        var created = 0
+        var skipped = 0
+        val names = mutableListOf<String>()
+
+        for (rule in rules) {
+            val match = current.firstOrNull { rec ->
+                rule.targetRecordId.isNotBlank() && rec.id == rule.targetRecordId
+            } ?: current.firstOrNull { rec ->
+                rule.packageOrModuleId.isNotBlank() &&
+                    rec.packageOrModuleId.equals(rule.packageOrModuleId, ignoreCase = true)
+            } ?: current.firstOrNull { rec ->
+                rule.sourceUrl.isNotBlank() &&
+                    rec.sourceUrl.equals(rule.sourceUrl, ignoreCase = true)
+            }
+
+            if (match != null) {
+                val merged = match.copy(
+                    displayName = rule.displayName.ifBlank { match.displayName },
+                    packageOrModuleId = rule.packageOrModuleId.ifBlank { match.packageOrModuleId },
+                    sourceType = rule.sourceType ?: match.sourceType,
+                    entryType = rule.entryType ?: match.entryType,
+                    updatePolicy = rule.updatePolicy ?: match.updatePolicy,
+                    sourceUrl = rule.sourceUrl.ifBlank { match.sourceUrl },
+                    backupSourceUrl = rule.backupSourceUrl.ifBlank { match.backupSourceUrl },
+                    upstreamRepo = rule.upstreamRepo.ifBlank { match.upstreamRepo },
+                    assetRegex = rule.assetRegex.ifBlank { match.assetRegex },
+                    fourPdaKeyword = rule.fourPdaKeyword.ifBlank { match.fourPdaKeyword },
+                    note = rule.note.ifBlank { match.note },
+                    customRule = rule,
+                    lastError = "",
+                    needsManualReview = false,
+                    manualReason = ""
+                )
+                toUpsert.add(merged)
+                val idx = current.indexOfFirst { it.id == match.id }
+                if (idx >= 0) current[idx] = merged
+                updated++
+                names.add(merged.displayName)
+            } else if (rule.displayName.isNotBlank() || rule.packageOrModuleId.isNotBlank() || rule.sourceUrl.isNotBlank()) {
+                val newId = rule.targetRecordId.ifBlank {
+                    val slug = (rule.packageOrModuleId.ifBlank { rule.displayName })
+                        .lowercase()
+                        .replace(Regex("[^a-z0-9]+"), "_")
+                        .trim('_')
+                        .take(32)
+                        .ifBlank { System.currentTimeMillis().toString() }
+                    "rule:$slug"
+                }
+                val createdRec = AppRecord(
+                    id = newId,
+                    displayName = rule.displayName.ifBlank { rule.packageOrModuleId.ifBlank { "Rule App" } },
+                    packageOrModuleId = rule.packageOrModuleId,
+                    entryType = rule.entryType ?: EntryType.APP,
+                    sourceType = rule.sourceType ?: SourceType.UNKNOWN,
+                    sourceUrl = rule.sourceUrl,
+                    backupSourceUrl = rule.backupSourceUrl,
+                    upstreamRepo = rule.upstreamRepo,
+                    assetRegex = rule.assetRegex,
+                    fourPdaKeyword = rule.fourPdaKeyword,
+                    updatePolicy = rule.updatePolicy ?: UpdatePolicy.MANUAL,
+                    note = rule.note,
+                    customRule = rule
+                )
+                toUpsert.add(createdRec)
+                current.add(createdRec)
+                created++
+                names.add(createdRec.displayName)
+            } else {
+                skipped++
+            }
+        }
+
+        if (toUpsert.isNotEmpty()) db.upsertAll(toUpsert.distinctBy { it.id })
+        return RuleImportSummary(updated, created, skipped, names)
+    }
+
+    private fun writeZipEntry(zos: ZipOutputStream, name: String, content: String) {
+        zos.putNextEntry(ZipEntry(name))
+        zos.write(content.toByteArray(Charsets.UTF_8))
+        zos.closeEntry()
+    }
+}

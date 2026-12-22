@@ -60,7 +60,11 @@ class AppsFragment : Fragment() {
             onRowClick = { rec ->
                 RecordEditorSheet.newInstance(rec.id).show(parentFragmentManager, "edit")
             },
-            onActionClick = { rec -> handleQuickAction(app, rec) }
+            onStatusClick = { rec ->
+                RecordEditorSheet.newInstance(rec.id).show(parentFragmentManager, "edit")
+            },
+            onOpenClick = { rec -> handleOpenClick(rec) },
+            onQuickRunClick = { rec -> handleQuickRunClick(app, rec) }
         )
         b.appsRecycler.layoutManager = LinearLayoutManager(requireContext())
         b.appsRecycler.adapter = adapter
@@ -135,14 +139,28 @@ class AppsFragment : Fragment() {
 
         b.swipeRefresh.setOnRefreshListener {
             viewLifecycleOwner.lifecycleScope.launch {
-                val summary = withContext(Dispatchers.IO) {
-                    val sync = DeviceSyncManager(app, app.db).syncAll()
-                    UpdateEngine(app, app.db, app.settings).checkAll()
-                    sync
+                try {
+                    val summary = withContext(Dispatchers.IO) {
+                        val sync = DeviceSyncManager(app, app.db).syncAll()
+                        UpdateEngine(app, app.db, app.settings).checkAll { done, total ->
+                            view?.post {
+                                if (_binding != null && total > 0) {
+                                    b.countLabel.text = "Проверка обновлений: $done / $total…"
+                                }
+                            }
+                        }
+                        sync
+                    }
+                    checkRootAsync()
+                    toast("+${summary.addedApps} / обн. ${summary.updatedApps} / модулей ${summary.syncedModules}")
+                } catch (e: Exception) {
+                    toast("Ошибка обновления: ${e.message}")
+                } finally {
+                    if (_binding != null) {
+                        b.swipeRefresh.isRefreshing = false
+                        renderList(app.db.recordsFlow.value)
+                    }
                 }
-                checkRootAsync()
-                b.swipeRefresh.isRefreshing = false
-                toast("+${summary.addedApps} / обн. ${summary.updatedApps} / модулей ${summary.syncedModules}")
             }
         }
 
@@ -200,35 +218,52 @@ class AppsFragment : Fragment() {
         }
     }
 
-    /** Exact 1-to-1 action matching the label shown on the row's right button. */
-    private fun handleQuickAction(app: UpReInstApp, rec: AppRecord) {
-        when {
-            rec.lastError.isNotBlank() ||
-                rec.installState == InstallState.NOT_INSTALLED ||
-                rec.sourceType == SourceType.UNKNOWN -> {
+    /** Column 2 (↗): opens upstream releases on fork update, otherwise the app's source link. */
+    private fun handleOpenClick(rec: AppRecord) {
+        if (rec.upstreamUpdateAvailable && rec.upstreamCompareUrl().isNotBlank()) {
+            LinkLauncher.openUrl(requireContext(), rec.upstreamCompareUrl())
+                .onFailure { toast("Ошибка: ${it.message}") }
+            return
+        }
+        LinkLauncher.openRecord(requireContext(), rec)
+            .onFailure {
+                toast("Нет ссылки — открой карточку")
                 RecordEditorSheet.newInstance(rec.id).show(parentFragmentManager, "edit")
             }
-            rec.hasAutoUpdateReady -> {
-                viewLifecycleOwner.lifecycleScope.launch {
-                    toast("Root-установка: ${rec.displayName}…")
-                    val res = withContext(Dispatchers.IO) {
-                        UpdateEngine(app, app.db, app.settings).installRecordViaRoot(rec)
-                    }
-                    res.onSuccess { toast("Установлено: ${it.displayName}") }
-                        .onFailure { toast("Ошибка: ${it.message}") }
+    }
+
+    /** Column 3 (↓ / ↻): silent Root install when direct asset is ready, otherwise checks updates. */
+    private fun handleQuickRunClick(app: UpReInstApp, rec: AppRecord) {
+        val canInstallViaRoot = rec.hasAutoUpdateReady ||
+            (rec.latestAssetUrl.isNotBlank() && rec.sourceType.supportsAutoInstall)
+        if (canInstallViaRoot) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                toast("Root-установка: ${rec.displayName}…")
+                val res = withContext(Dispatchers.IO) {
+                    UpdateEngine(app, app.db, app.settings).installRecordViaRoot(rec)
                 }
-            }
-            rec.upstreamUpdateAvailable && rec.upstreamCompareUrl().isNotBlank() -> {
-                LinkLauncher.openUrl(requireContext(), rec.upstreamCompareUrl())
+                res.onSuccess { toast("Установлено: ${it.displayName}") }
                     .onFailure { toast("Ошибка: ${it.message}") }
             }
-            else -> {
-                LinkLauncher.openRecord(requireContext(), rec)
-                    .onFailure {
-                        RecordEditorSheet.newInstance(rec.id).show(parentFragmentManager, "edit")
-                    }
-            }
+            return
         }
+        if (UpdateEngine.needsNetworkCheck(rec)) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                toast("Проверяю: ${rec.displayName}…")
+                val checked = withContext(Dispatchers.IO) {
+                    UpdateEngine(app, app.db, app.settings).checkRecord(rec)
+                }
+                val msg = checked.lastError.ifBlank {
+                    checked.manualReason.ifBlank {
+                        if (checked.hasAutoUpdateReady) "Готово к установке: ${checked.latestVersion}"
+                        else "Актуально: ${checked.latestVersion.ifBlank { "ок" }}"
+                    }
+                }
+                toast(msg)
+            }
+            return
+        }
+        RecordEditorSheet.newInstance(rec.id).show(parentFragmentManager, "edit")
     }
 
     private fun checkRootAsync() {
@@ -338,7 +373,7 @@ class AppsFragment : Fragment() {
                 rec.note.lowercase().contains(q) ||
                 rec.lastError.lowercase().contains(q)
         }
-        // Sort by importance: Errors -> ? -> Not installed -> Fork -> Auto -> Manual -> Normal -> Play/RuStore bottom
+        // Sort by importance: Errors -> ? -> Not installed -> Fork -> Auto -> Manual -> Play w/o auto-update -> Normal -> Play/RuStore bottom
         val sorted = filtered.sortedWith(
             compareBy<AppRecord> { it.importanceRank() }
                 .thenBy { it.displayName.lowercase() }

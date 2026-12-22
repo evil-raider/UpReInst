@@ -11,14 +11,14 @@
 
     <ImageView
         android:id="@+id/appIcon"
-        android:layout_width="34dp"
-        android:layout_height="34dp"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
         android:contentDescription="@null" />
 
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="8dp"
+        android:layout_marginStart="6dp"
         android:layout_marginEnd="6dp"
         android:layout_weight="1"
         android:orientation="vertical">
@@ -29,7 +29,7 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textSize="13.5sp"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <TextView
@@ -39,7 +39,7 @@
             android:alpha="0.65"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textSize="10.5sp" />
+            android:textSize="10sp" />
 
         <TextView
             android:id="@+id/appNote"
@@ -47,25 +47,65 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textSize="10.5sp"
+            android:textSize="10sp"
             android:visibility="gone" />
     </LinearLayout>
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/btnAction"
         style="@style/Widget.Material3.Button.TonalButton"
-        android:layout_width="wrap_content"
+        android:layout_width="48dp"
         android:layout_height="28dp"
         android:insetLeft="0dp"
         android:insetTop="0dp"
         android:insetRight="0dp"
         android:insetBottom="0dp"
         android:maxLines="1"
-        android:minWidth="46dp"
+        android:minWidth="0dp"
         android:minHeight="0dp"
-        android:paddingHorizontal="6dp"
+        android:paddingHorizontal="2dp"
         android:paddingVertical="0dp"
-        android:textSize="10.5sp"
+        android:textSize="10sp"
+        app:cornerRadius="4dp" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnOpenLink"
+        style="@style/Widget.Material3.Button.TonalButton"
+        android:layout_width="30dp"
+        android:layout_height="28dp"
+        android:layout_marginStart="3dp"
+        android:contentDescription="Открыть ссылку"
+        android:insetLeft="0dp"
+        android:insetTop="0dp"
+        android:insetRight="0dp"
+        android:insetBottom="0dp"
+        android:maxLines="1"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:paddingHorizontal="0dp"
+        android:paddingVertical="0dp"
+        android:text="↗"
+        android:textSize="12sp"
+        app:cornerRadius="4dp" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnQuickRun"
+        style="@style/Widget.Material3.Button.TonalButton"
+        android:layout_width="30dp"
+        android:layout_height="28dp"
+        android:layout_marginStart="3dp"
+        android:contentDescription="Установить или проверить"
+        android:insetLeft="0dp"
+        android:insetTop="0dp"
+        android:insetRight="0dp"
+        android:insetBottom="0dp"
+        android:maxLines="1"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:paddingHorizontal="0dp"
+        android:paddingVertical="0dp"
+        android:text="↻"
+        android:textSize="12sp"
         app:cornerRadius="4dp" />
 
 </LinearLayout>

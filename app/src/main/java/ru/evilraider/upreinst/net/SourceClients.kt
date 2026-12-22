@@ -7,6 +7,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import ru.evilraider.upreinst.data.AppRecord
 import ru.evilraider.upreinst.data.EntryType
+import ru.evilraider.upreinst.data.ParserRule
+import ru.evilraider.upreinst.data.RuleEngine
 import ru.evilraider.upreinst.data.SourceType
 import ru.evilraider.upreinst.util.AppLog
 import ru.evilraider.upreinst.util.VersionComparator
@@ -19,7 +21,8 @@ data class ReleaseInfo(
     val name: String,
     val assetUrl: String = "",
     val assetName: String = "",
-    val htmlUrl: String = ""
+    val htmlUrl: String = "",
+    val publishedAt: String = ""
 )
 
 data class FourPdaCheckResult(
@@ -36,6 +39,16 @@ object SourceClients {
         OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
+
+    /** Shorter timeouts for metadata checks so pull-to-refresh stays responsive. */
+    val checkHttp: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(18, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
@@ -80,6 +93,7 @@ object SourceClients {
         val tag = releaseObj.optString("tag_name")
         val name = releaseObj.optString("name").ifBlank { tag }
         val htmlUrl = releaseObj.optString("html_url")
+        val publishedAt = releaseObj.optString("published_at")
         val assets = releaseObj.optJSONArray("assets") ?: JSONArray()
         val picked = pickBestAsset(assets, entryType, assetRegex, preferredAbi)
         ReleaseInfo(
@@ -87,7 +101,8 @@ object SourceClients {
             name = name,
             assetUrl = picked?.first.orEmpty(),
             assetName = picked?.second.orEmpty(),
-            htmlUrl = htmlUrl
+            htmlUrl = htmlUrl,
+            publishedAt = publishedAt
         )
     }
 
@@ -197,7 +212,7 @@ object SourceClients {
             .head()
             .header("User-Agent", UA)
             .build()
-        http.newCall(req).execute().use { resp ->
+        checkHttp.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
             val etag = resp.header("ETag").orEmpty()
             val mod = resp.header("Last-Modified").orEmpty()
@@ -209,6 +224,11 @@ object SourceClients {
     fun resolveKernelSuRepoUrl(url: String): Result<String?> = runCatching {
         val directGh = extractGitHubOwnerRepo(url)
         if (directGh != null) return@runCatching directGh
+        if (url.contains("modules.kernelsu.org", ignoreCase = true) &&
+            !url.contains("/modules/", ignoreCase = true)
+        ) {
+            return@runCatching null
+        }
         val html = executeGet(url).getOrThrow()
         val ghMatch = Regex("""https?://github\.com/([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]+)""").find(html)
         ghMatch?.let { "${it.groupValues[1]}/${it.groupValues[2].removeSuffix(".git")}" }
@@ -241,7 +261,16 @@ object SourceClients {
             )
         }
 
-        val parsed = parseFourPdaTopicHtml(html, record.fourPdaKeyword)
+        val rule = record.customRule?.takeIf { it.enabled && it.hasHtmlSelectors() }
+        val customParsed = rule?.let { RuleEngine.applyHtmlRule(html, topicUrl, it) }
+        if (customParsed?.error != null) {
+            return FourPdaCheckResult(null, null, officialVersionHint, true, "Правило: ${customParsed.error}")
+        }
+        val parsed = if (customParsed != null && (customParsed.version != null || customParsed.downloadUrl != null)) {
+            customParsed.version to customParsed.downloadUrl
+        } else {
+            parseFourPdaTopicHtml(html, record.fourPdaKeyword)
+        }
         if (parsed.first == null && parsed.second == null) {
             val hint = if (cookie.isBlank()) "Нет куки 4PDA (войди в Настройках)" else "По ключу не найдено"
             return FourPdaCheckResult(null, null, officialVersionHint, true, "4PDA: $hint")
@@ -272,6 +301,15 @@ object SourceClients {
             requiresManual = !isAutoMatch,
             message = msg
         )
+    }
+
+    fun checkHtmlWithCustomRule(
+        url: String,
+        rule: ParserRule,
+        cookie: String = ""
+    ): Result<ru.evilraider.upreinst.data.RuleParseResult> = runCatching {
+        val html = executeGet(url, cookie = cookie, charsetOverride = rule.charset).getOrThrow()
+        RuleEngine.applyHtmlRule(html, url, rule)
     }
 
     /**
@@ -407,7 +445,8 @@ object SourceClients {
     private fun executeGet(
         url: String,
         cookie: String = "",
-        githubToken: String = ""
+        githubToken: String = "",
+        charsetOverride: String = ""
     ): Result<String> = runCatching {
         val reqBuilder = Request.Builder()
             .url(url)
@@ -418,15 +457,16 @@ object SourceClients {
         if (cookie.isNotBlank() && url.contains("4pda.to", ignoreCase = true)) {
             reqBuilder.header("Cookie", cookie)
         }
-        http.newCall(reqBuilder.build()).execute().use { resp ->
+        checkHttp.newCall(reqBuilder.build()).execute().use { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
             val bytes = resp.body?.bytes() ?: return@use ""
             val isFourPda = url.contains("4pda.to", ignoreCase = true)
             val contentType = resp.header("Content-Type").orEmpty()
-            val charset = if (isFourPda || contentType.contains("1251", ignoreCase = true)) {
-                WINDOWS_1251
-            } else {
-                Charsets.UTF_8
+            val charset = when {
+                charsetOverride.isNotBlank() ->
+                    runCatching { Charset.forName(charsetOverride) }.getOrDefault(Charsets.UTF_8)
+                isFourPda || contentType.contains("1251", ignoreCase = true) -> WINDOWS_1251
+                else -> Charsets.UTF_8
             }
             String(bytes, charset)
         }

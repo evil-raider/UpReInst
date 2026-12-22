@@ -12,16 +12,19 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import ru.evilraider.upreinst.R
 import ru.evilraider.upreinst.data.AppRecord
+import ru.evilraider.upreinst.data.EntryStatus
 import ru.evilraider.upreinst.data.EntryType
-import ru.evilraider.upreinst.data.InstallState
 import ru.evilraider.upreinst.data.SourceType
 import ru.evilraider.upreinst.data.UpdatePolicy
 import ru.evilraider.upreinst.databinding.ItemAppRowBinding
+import ru.evilraider.upreinst.net.UpdateEngine
 
 class AppsAdapter(
     private val pm: PackageManager,
     private val onRowClick: (AppRecord) -> Unit,
-    private val onActionClick: (AppRecord) -> Unit
+    private val onStatusClick: (AppRecord) -> Unit,
+    private val onOpenClick: (AppRecord) -> Unit,
+    private val onQuickRunClick: (AppRecord) -> Unit
 ) : ListAdapter<AppRecord, AppsAdapter.VH>(DIFF) {
 
     private val iconCache = HashMap<String, Drawable?>()
@@ -38,13 +41,11 @@ class AppsAdapter(
     inner class VH(private val b: ItemAppRowBinding) : RecyclerView.ViewHolder(b.root) {
         fun bind(rec: AppRecord) {
             val ctx = b.root.context
+            val status = rec.resolveStatus()
 
-            // Line 1: subtle status marker + clean original name (no "(LLM)")
+            // Line 1: canonical status prefix (matches sort group) + clean original name
             val prefix = when {
-                rec.lastError.isNotBlank() -> "⚠ "
-                rec.upstreamUpdateAvailable -> "↻ "
-                rec.hasAutoUpdateReady -> "↑ "
-                rec.installState == InstallState.NOT_INSTALLED -> "× "
+                status.prefix.isNotEmpty() -> status.prefix
                 rec.updatePolicy == UpdatePolicy.FREEZE -> "❄ "
                 rec.deferredUntilManualCycle -> "… "
                 else -> ""
@@ -54,13 +55,23 @@ class AppsAdapter(
             // Line 2: package name or KernelSU module ID
             b.appPackage.text = rec.packageOrModuleId.ifBlank { rec.sourceType.label }
 
-            // Line 3: error (red), user note (muted), or manual reason (amber) — hidden if empty
+            // Line 3: error (red), Play no-auto-update + optional note (amber), user note (muted), or manual reason (amber) — hidden if empty
             when {
                 rec.lastError.isNotBlank() -> {
                     b.appNote.visibility = View.VISIBLE
                     b.appNote.text = rec.lastError
                     b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.status_err_text))
                     b.appNote.alpha = 0.9f
+                }
+                rec.isPlayAutoUpdateOff -> {
+                    b.appNote.visibility = View.VISIBLE
+                    b.appNote.text = if (rec.note.isNotBlank()) {
+                        "Нет автообн. в Play • ${rec.note}"
+                    } else {
+                        "Нет автообн. в Play"
+                    }
+                    b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.status_warn_text))
+                    b.appNote.alpha = 0.95f
                 }
                 rec.note.isNotBlank() -> {
                     b.appNote.visibility = View.VISIBLE
@@ -100,46 +111,108 @@ class AppsAdapter(
                 b.appIcon.imageTintList = ColorStateList.valueOf(tint)
             }
 
-            // One consistent label = one consistent action
-            val (btnText, bgColor, textColor) = when {
-                rec.lastError.isNotBlank() -> Triple(
-                    "Сбой",
+            // Column 1: canonical Status badge (strictly matches sort order & line-1 prefix)
+            val (btnText, bgColor, textColor) = when (status) {
+                EntryStatus.ERROR -> Triple(
+                    status.badgeText,
                     ContextCompat.getColor(ctx, R.color.status_err_bg),
                     ContextCompat.getColor(ctx, R.color.status_err_text)
                 )
-                rec.hasAutoUpdateReady -> Triple(
-                    "Авто",
+                EntryStatus.NO_SOURCE -> Triple(
+                    status.badgeText,
+                    ContextCompat.getColor(ctx, R.color.status_warn_bg),
+                    ContextCompat.getColor(ctx, R.color.status_warn_text)
+                )
+                EntryStatus.NOT_INSTALLED -> Triple(
+                    status.badgeText,
+                    ContextCompat.getColor(ctx, R.color.status_err_bg),
+                    ContextCompat.getColor(ctx, R.color.status_err_text)
+                )
+                EntryStatus.FORK_UPDATE -> Triple(
+                    status.badgeText,
+                    ContextCompat.getColor(ctx, R.color.status_warn_bg),
+                    ContextCompat.getColor(ctx, R.color.status_warn_text)
+                )
+                EntryStatus.AUTO_READY -> Triple(
+                    status.badgeText,
                     ContextCompat.getColor(ctx, R.color.status_update_bg),
                     ContextCompat.getColor(ctx, R.color.status_update_text)
                 )
-                rec.upstreamUpdateAvailable -> Triple(
-                    "Форк",
+                EntryStatus.MANUAL_REVIEW, EntryStatus.PLAY_NO_AUTO -> Triple(
+                    status.badgeText,
                     ContextCompat.getColor(ctx, R.color.status_warn_bg),
                     ContextCompat.getColor(ctx, R.color.status_warn_text)
                 )
-                rec.installState == InstallState.NOT_INSTALLED -> Triple(
-                    "Не уст.",
-                    ContextCompat.getColor(ctx, R.color.status_err_bg),
-                    ContextCompat.getColor(ctx, R.color.status_err_text)
-                )
-                rec.sourceType == SourceType.UNKNOWN -> Triple(
-                    "?",
-                    ContextCompat.getColor(ctx, R.color.status_warn_bg),
-                    ContextCompat.getColor(ctx, R.color.status_warn_text)
-                )
-                else -> Triple(
+                EntryStatus.OK, EntryStatus.STORE -> Triple(
                     rec.sourceType.shortCode,
                     ContextCompat.getColor(ctx, R.color.pill_neutral_bg),
                     rec.sourceType.colorHex
                 )
             }
-
             b.btnAction.text = btnText
             b.btnAction.backgroundTintList = ColorStateList.valueOf(bgColor)
             b.btnAction.setTextColor(textColor)
 
+            // Column 2: Open link (source URL / store / TG post / upstream on fork update)
+            val hasOpenUrl = rec.effectiveOpenUrl().isNotBlank() ||
+                (rec.upstreamUpdateAvailable && rec.upstreamCompareUrl().isNotBlank())
+            b.btnOpenLink.isEnabled = hasOpenUrl
+            b.btnOpenLink.alpha = if (hasOpenUrl) 1f else 0.3f
+            b.btnOpenLink.backgroundTintList = ColorStateList.valueOf(
+                ContextCompat.getColor(ctx, R.color.pill_neutral_bg)
+            )
+            b.btnOpenLink.setTextColor(
+                if (rec.upstreamUpdateAvailable && rec.upstreamCompareUrl().isNotBlank()) {
+                    ContextCompat.getColor(ctx, R.color.status_warn_text)
+                } else {
+                    ContextCompat.getColor(ctx, R.color.pill_neutral_text)
+                }
+            )
+
+            // Column 3: Root-install (↓) when direct file is ready, else Check (↻) when source is checkable
+            val canInstallViaRoot = rec.hasAutoUpdateReady ||
+                (rec.latestAssetUrl.isNotBlank() && rec.sourceType.supportsAutoInstall)
+            val canCheck = UpdateEngine.needsNetworkCheck(rec)
+            when {
+                canInstallViaRoot -> {
+                    b.btnQuickRun.text = "↓"
+                    b.btnQuickRun.isEnabled = true
+                    b.btnQuickRun.alpha = 1f
+                    b.btnQuickRun.backgroundTintList = ColorStateList.valueOf(
+                        ContextCompat.getColor(ctx, R.color.status_update_bg)
+                    )
+                    b.btnQuickRun.setTextColor(
+                        ContextCompat.getColor(ctx, R.color.status_update_text)
+                    )
+                }
+                canCheck -> {
+                    b.btnQuickRun.text = "↻"
+                    b.btnQuickRun.isEnabled = true
+                    b.btnQuickRun.alpha = 1f
+                    b.btnQuickRun.backgroundTintList = ColorStateList.valueOf(
+                        ContextCompat.getColor(ctx, R.color.pill_neutral_bg)
+                    )
+                    b.btnQuickRun.setTextColor(
+                        ContextCompat.getColor(ctx, R.color.pill_neutral_text)
+                    )
+                }
+                else -> {
+                    b.btnQuickRun.text = "↻"
+                    b.btnQuickRun.isEnabled = false
+                    b.btnQuickRun.alpha = 0.28f
+                    b.btnQuickRun.backgroundTintList = ColorStateList.valueOf(
+                        ContextCompat.getColor(ctx, R.color.pill_neutral_bg)
+                    )
+                    b.btnQuickRun.setTextColor(
+                        ContextCompat.getColor(ctx, R.color.pill_neutral_text)
+                    )
+                }
+            }
+
             b.root.setOnClickListener { onRowClick(rec) }
-            b.btnAction.setOnClickListener { onActionClick(rec) }
+            b.btnAction.setOnClickListener { onStatusClick(rec) }
+            b.btnOpenLink.setOnClickListener { onOpenClick(rec) }
+            b.btnQuickRun.setOnClickListener { onQuickRunClick(rec) }
         }
     }
 

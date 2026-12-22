@@ -61,6 +61,22 @@ enum class InstallState(val label: String) {
     }
 }
 
+enum class EntryStatus(
+    val rank: Int,
+    val prefix: String,
+    val badgeText: String
+) {
+    ERROR(0, "⚠ ", "Сбой"),
+    NO_SOURCE(1, "", "?"),
+    NOT_INSTALLED(2, "× ", "Не уст."),
+    FORK_UPDATE(3, "↻ ", "Форк"),
+    AUTO_READY(4, "↑ ", "Авто"),
+    MANUAL_REVIEW(5, "• ", "Руч."),
+    PLAY_NO_AUTO(6, "", "GP!"),
+    OK(7, "", ""),
+    STORE(8, "", "")
+}
+
 data class AppRecord(
     val id: String,
     val displayName: String,
@@ -95,10 +111,15 @@ data class AppRecord(
     val manualReason: String = "",
     val hasAutoUpdateReady: Boolean = false,
     val upstreamUpdateAvailable: Boolean = false,
-    val lastHeadSignature: String = ""
+    val lastHeadSignature: String = "",
+    val playAutoUpdateDisabled: Boolean = false,
+    val customRule: ParserRule? = null
 ) {
     val effectiveIsFork: Boolean
         get() = entryType == EntryType.LLM_FORK || isLlmFork || upstreamRepo.isNotBlank()
+
+    val isPlayAutoUpdateOff: Boolean
+        get() = sourceType == SourceType.GOOGLE_PLAY && playAutoUpdateDisabled
 
     fun effectiveOpenUrl(): String {
         if (sourceType == SourceType.TELEGRAM && latestPostUrl.isNotBlank()) return latestPostUrl
@@ -131,7 +152,8 @@ data class AppRecord(
             upstreamUpdateAvailable ||
             lastError.isNotBlank() ||
             sourceType == SourceType.UNKNOWN ||
-            installState == InstallState.NOT_INSTALLED
+            installState == InstallState.NOT_INSTALLED ||
+            isPlayAutoUpdateOff
     }
 
     fun isEligibleForAutoInstall(): Boolean {
@@ -139,16 +161,19 @@ data class AppRecord(
         return sourceType.supportsAutoInstall && effectiveOpenUrl().isNotBlank()
     }
 
-    fun importanceRank(): Int = when {
-        lastError.isNotBlank() -> 0
-        sourceType == SourceType.UNKNOWN -> 1
-        installState == InstallState.NOT_INSTALLED -> 2
-        upstreamUpdateAvailable -> 3
-        hasAutoUpdateReady -> 4
-        shouldAppearInManualQueue() -> 5
-        sourceType == SourceType.GOOGLE_PLAY || sourceType == SourceType.RUSTORE -> 7
-        else -> 6
+    fun resolveStatus(): EntryStatus = when {
+        lastError.isNotBlank() -> EntryStatus.ERROR
+        sourceType == SourceType.UNKNOWN -> EntryStatus.NO_SOURCE
+        installState == InstallState.NOT_INSTALLED -> EntryStatus.NOT_INSTALLED
+        upstreamUpdateAvailable -> EntryStatus.FORK_UPDATE
+        hasAutoUpdateReady -> EntryStatus.AUTO_READY
+        needsManualReview && shouldAppearInManualQueue() -> EntryStatus.MANUAL_REVIEW
+        isPlayAutoUpdateOff && updatePolicy != UpdatePolicy.FREEZE -> EntryStatus.PLAY_NO_AUTO
+        sourceType == SourceType.GOOGLE_PLAY || sourceType == SourceType.RUSTORE -> EntryStatus.STORE
+        else -> EntryStatus.OK
     }
+
+    fun importanceRank(): Int = resolveStatus().rank
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -185,6 +210,8 @@ data class AppRecord(
         put("hasAutoUpdateReady", hasAutoUpdateReady)
         put("upstreamUpdateAvailable", upstreamUpdateAvailable)
         put("lastHeadSignature", lastHeadSignature)
+        put("playAutoUpdateDisabled", playAutoUpdateDisabled)
+        if (customRule != null) put("customRule", customRule.toJson())
     }
 
     companion object {
@@ -195,6 +222,9 @@ data class AppRecord(
                 rawEntry.equals("KERNELSU_MODULE", ignoreCase = true) -> EntryType.KERNELSU_MODULE
                 rawEntry.equals("LLM_FORK", ignoreCase = true) || isFork -> EntryType.LLM_FORK
                 else -> EntryType.APP
+            }
+            val parsedRule = obj.optJSONObject("customRule")?.let {
+                runCatching { ParserRule.fromJson(it) }.getOrNull()
             }
             return AppRecord(
                 id = obj.optString("id"),
@@ -232,7 +262,9 @@ data class AppRecord(
                 manualReason = obj.optString("manualReason"),
                 hasAutoUpdateReady = obj.optBoolean("hasAutoUpdateReady", false),
                 upstreamUpdateAvailable = obj.optBoolean("upstreamUpdateAvailable", false),
-                lastHeadSignature = obj.optString("lastHeadSignature")
+                lastHeadSignature = obj.optString("lastHeadSignature"),
+                playAutoUpdateDisabled = obj.optBoolean("playAutoUpdateDisabled", false),
+                customRule = parsedRule
             )
         }
     }

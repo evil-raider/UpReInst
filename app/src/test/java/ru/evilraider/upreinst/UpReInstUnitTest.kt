@@ -26,6 +26,23 @@ class UpReInstUnitTest {
         assertTrue(VersionComparator.isNewer("1.65", "1.61.1.350"))
         assertFalse(VersionComparator.isNewer("26.09", "26.09"))
         assertTrue(VersionComparator.isNewer("v2.2", "v2.1.5"))
+
+        // Fork CI build numbers vs upstream semver (real tags & published_at dates)
+        assertTrue(
+            VersionComparator.isUpstreamNewer("v4.1", "v116", "2026-12-01T08:25:37Z", "2026-11-23T20:45:33Z")
+        )
+        assertTrue(
+            VersionComparator.isUpstreamNewer("1.14.3", "120", "2026-11-21T17:10:55Z", "2026-10-04T22:48:36Z")
+        )
+        assertFalse(
+            VersionComparator.isUpstreamNewer("v8.0.0", "iconify_nothing_v72", "2026-05-23T14:37:47Z", "2026-11-30T12:38:15Z")
+        )
+        assertTrue(
+            VersionComparator.isUpstreamNewer("140", "121", "2026-12-12T14:04:29Z", "2026-12-07T21:35:00Z")
+        )
+        assertFalse(
+            VersionComparator.isUpstreamNewer("1.0", "v1.0.17", "2020-03-11T03:14:33Z", "2026-12-01T00:00:00Z")
+        )
     }
 
     @Test
@@ -196,16 +213,128 @@ class UpReInstUnitTest {
         val miss = AppRecord("3", "Miss", sourceType = SourceType.GITHUB, installState = InstallState.NOT_INSTALLED)
         val fork = AppRecord("4", "Fork", sourceType = SourceType.GITHUB, upstreamUpdateAvailable = true)
         val auto = AppRecord("5", "Auto", sourceType = SourceType.GITHUB, hasAutoUpdateReady = true)
-        val normal = AppRecord("6", "Norm", sourceType = SourceType.GITHUB, installState = InstallState.INSTALLED)
-        val play = AppRecord("7", "Play", sourceType = SourceType.GOOGLE_PLAY, installState = InstallState.INSTALLED)
-        val rs = AppRecord("8", "RS", sourceType = SourceType.RUSTORE, installState = InstallState.INSTALLED)
+        val manual = AppRecord("6", "Manual", sourceType = SourceType.TELEGRAM, installState = InstallState.INSTALLED, needsManualReview = true)
+        val playNoAuto = AppRecord("7", "PlayNoAuto", sourceType = SourceType.GOOGLE_PLAY, installState = InstallState.INSTALLED, playAutoUpdateDisabled = true)
+        val normal = AppRecord("8", "Norm", sourceType = SourceType.GITHUB, installState = InstallState.INSTALLED)
+        val play = AppRecord("9", "Play", sourceType = SourceType.GOOGLE_PLAY, installState = InstallState.INSTALLED)
+        val rs = AppRecord("10", "RS", sourceType = SourceType.RUSTORE, installState = InstallState.INSTALLED)
 
         assertTrue(err.importanceRank() < unk.importanceRank())
         assertTrue(unk.importanceRank() < miss.importanceRank())
         assertTrue(miss.importanceRank() < fork.importanceRank())
         assertTrue(fork.importanceRank() < auto.importanceRank())
-        assertTrue(auto.importanceRank() < normal.importanceRank())
+        assertTrue(auto.importanceRank() < manual.importanceRank())
+        assertTrue(manual.importanceRank() < playNoAuto.importanceRank())
+        assertTrue(playNoAuto.importanceRank() < normal.importanceRank())
         assertTrue(normal.importanceRank() < play.importanceRank())
         assertEquals(play.importanceRank(), rs.importanceRank())
+
+        assertTrue(playNoAuto.shouldAppearInManualQueue())
+        assertFalse(playNoAuto.copy(deferredUntilManualCycle = true).shouldAppearInManualQueue())
+        assertFalse(playNoAuto.copy(updatePolicy = UpdatePolicy.FREEZE).shouldAppearInManualQueue())
+        assertEquals(playNoAuto, AppRecord.fromJson(playNoAuto.toJson()))
+
+        // Screenshot regression: NekoBox had both NOT_INSTALLED and hasAutoUpdateReady
+        val nekobox = AppRecord(
+            id = "seed:nekobox",
+            displayName = "NekoBox",
+            sourceType = SourceType.GITHUB,
+            installState = InstallState.NOT_INSTALLED,
+            hasAutoUpdateReady = true
+        )
+        assertEquals(ru.evilraider.upreinst.data.EntryStatus.NOT_INSTALLED, nekobox.resolveStatus())
+        assertEquals(nekobox.resolveStatus().rank, nekobox.importanceRank())
+    }
+
+    @Test
+    fun parserRuleEngineAndPackImportExportWork() {
+        val rule = ru.evilraider.upreinst.data.ParserRule(
+            targetRecordId = "seed:opera_mod",
+            packageOrModuleId = "com.opera.browser",
+            displayName = "Opera",
+            sourceType = SourceType.FOUR_PDA,
+            sourceUrl = "https://4pda.to/forum/index.php?showtopic=999",
+            scopeKeyword = "котфуций",
+            versionRegex = """Opera\s+([0-9]+(?:\.[0-9]+)+)""",
+            downloadUrlRegex = """href=["']((?:https?:)?//4pda\.to/forum/dl/post/\d+/[^"']+\.apk)["']""",
+            charset = "windows-1251",
+            enabled = true,
+            note = "Тестовое правило"
+        )
+
+        // Round-trip inside AppRecord JSON
+        val rec = AppRecord(
+            id = "seed:opera_mod",
+            displayName = "Opera",
+            packageOrModuleId = "com.opera.browser",
+            sourceType = SourceType.FOUR_PDA,
+            customRule = rule
+        )
+        assertEquals(rec, AppRecord.fromJson(rec.toJson()))
+
+        // Apply HTML rule with scope windowing and protocol-relative link normalization
+        val sampleHtml = """
+            <div>old post Opera 70.0 <a href="//4pda.to/forum/dl/post/1/Opera_70.0.apk">old</a></div>
+            <div>Мод от котфуций: Opera 88.1.4600 <a href="//4pda.to/forum/dl/post/555/Opera_88.1.4600_mod.apk">dl</a></div>
+        """.trimIndent()
+        val parsed = ru.evilraider.upreinst.data.RuleEngine.applyHtmlRule(
+            sampleHtml,
+            "https://4pda.to/forum/index.php?showtopic=999",
+            rule
+        )
+        assertEquals(null, parsed.error)
+        assertEquals("88.1.4600", parsed.version)
+        assertEquals("https://4pda.to/forum/dl/post/555/Opera_88.1.4600_mod.apk", parsed.downloadUrl)
+
+        // Export sample ZIP and check candidates extraction
+        val tmpZip = java.io.File.createTempFile("upreinst_sample_", ".zip")
+        try {
+            ru.evilraider.upreinst.data.RulePackManager.exportSampleArchive(
+                rec,
+                "https://4pda.to/forum/index.php?showtopic=999",
+                "Opera — 4PDA",
+                sampleHtml,
+                tmpZip
+            )
+            assertTrue(tmpZip.exists() && tmpZip.length() > 100L)
+            val entries = mutableSetOf<String>()
+            java.util.zip.ZipInputStream(tmpZip.inputStream()).use { zis ->
+                while (true) {
+                    val e = zis.nextEntry ?: break
+                    entries.add(e.name)
+                    zis.closeEntry()
+                }
+            }
+            assertTrue("metadata.json" in entries)
+            assertTrue("candidates.json" in entries)
+            assertTrue("rule_template.json" in entries)
+            assertTrue("page.html" in entries)
+        } finally {
+            tmpZip.delete()
+        }
+
+        // Parse plain JSON rule pack
+        val packJson = ru.evilraider.upreinst.data.RulePackManager.exportRulesJson(listOf(rec))
+        val parsedRules = ru.evilraider.upreinst.data.RulePackManager
+            .parseRulePackBytes(packJson.toByteArray(Charsets.UTF_8), "rules.json")
+            .getOrThrow()
+        assertEquals(1, parsedRules.size)
+        assertEquals(rule.downloadUrlRegex, parsedRules[0].downloadUrlRegex)
+
+        // Parse ZIP containing rule.json (ignoring metadata.json)
+        val baos = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(baos).use { zos ->
+            zos.putNextEntry(java.util.zip.ZipEntry("metadata.json"))
+            zos.write("""{"dummy": true}""".toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+            zos.putNextEntry(java.util.zip.ZipEntry("rule.json"))
+            zos.write(rule.toJson().toString().toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+        }
+        val zipRules = ru.evilraider.upreinst.data.RulePackManager
+            .parseRulePackBytes(baos.toByteArray(), "opera_rule.zip")
+            .getOrThrow()
+        assertEquals(1, zipRules.size)
+        assertEquals("seed:opera_mod", zipRules[0].targetRecordId)
     }
 }

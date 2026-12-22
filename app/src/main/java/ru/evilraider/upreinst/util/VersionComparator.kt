@@ -83,4 +83,27 @@ object VersionComparator {
         if (text.isNullOrBlank()) return null
         return VERSION_IN_TEXT.find(text)?.groupValues?.getOrNull(1)
     }
+
+    /**
+     * Compares an upstream release against a fork release.
+     * Falls back to ISO-8601 `published_at` timestamps when one side uses a single build integer
+     * (e.g. `v116`, `120`, `iconify_nothing_v72`) and the other uses dotted semver (`v4.1`, `1.14.3`, `v8.0.0`).
+     */
+    fun isUpstreamNewer(
+        upstreamTag: String?,
+        forkTag: String?,
+        upstreamPublishedAt: String = "",
+        forkPublishedAt: String = ""
+    ): Boolean {
+        if (forkTag.isNullOrBlank()) return true
+        if (upstreamTag.isNullOrBlank()) return false
+        val upTok = extractVersionTokens(upstreamTag)
+        val forkTok = extractVersionTokens(forkTag)
+        val schemeMismatch = (upTok.size >= 2 && forkTok.size == 1) ||
+            (forkTok.size >= 2 && upTok.size == 1)
+        if (schemeMismatch && upstreamPublishedAt.isNotBlank() && forkPublishedAt.isNotBlank()) {
+            return upstreamPublishedAt > forkPublishedAt
+        }
+        return isNewer(upstreamTag, forkTag)
+    }
 }

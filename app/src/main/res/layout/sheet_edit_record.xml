@@ -116,6 +116,24 @@
                 app:cornerRadius="4dp" />
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnSheetCapture"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="5dp"
+                android:insetLeft="0dp"
+                android:insetTop="0dp"
+                android:insetRight="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="0dp"
+                android:text="Снимок"
+                android:textSize="11sp"
+                app:cornerRadius="4dp" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnSheetDefer"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="0dp"
@@ -223,6 +241,15 @@
             android:id="@+id/spinnerPolicy"
             android:layout_width="match_parent"
             android:layout_height="38dp" />
+
+        <CheckBox
+            android:id="@+id/checkNoPlayAutoUpdate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="32dp"
+            android:text="Нет автообновления в Google Play"
+            android:textSize="12sp"
+            android:visibility="gone" />
 
         <com.google.android.material.textfield.TextInputLayout
             style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
