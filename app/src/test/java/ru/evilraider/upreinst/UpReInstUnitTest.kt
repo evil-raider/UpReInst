@@ -283,6 +283,7 @@ class UpReInstUnitTest {
             id = "seed:nekobox",
             displayName = "NekoBox",
             sourceType = SourceType.GITHUB,
+            sourceUrl = "https://github.com/MatsuriDayo/NekoBoxForAndroid",
             installState = InstallState.NOT_INSTALLED,
             hasAutoUpdateReady = true
         )
@@ -456,7 +457,9 @@ class UpReInstUnitTest {
         assertEquals("Проверь!", ru.evilraider.upreinst.data.EntryStatus.MANUAL_REVIEW.badgeText)
 
         val llmFork = AppRecord(
-            "l1", "Gallery", sourceType = SourceType.GITHUB, isLlmFork = true,
+            "l1", "Gallery", sourceType = SourceType.GITHUB,
+            sourceUrl = "https://github.com/evil-raider/Gallery",
+            isLlmFork = true,
             updatePolicy = UpdatePolicy.AUTO, installState = InstallState.INSTALLED,
             hasAutoUpdateReady = true, lastReleaseEpochMs = now
         )
