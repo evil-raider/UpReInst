@@ -546,4 +546,146 @@ class UpReInstUnitTest {
         assertEquals("Dec 18, 2026", gpInfo.updatedLabel)
         assertTrue(gpInfo.updatedAtEpochMs > 0L)
     }
+
+    @Test
+    fun fourPdaSvgAndUrlBoundaryRegressions() {
+        val svgHtml = """
+            <html><head><title>Test</title></head><body>
+            <svg><path d="M94.0997 12.5227C94.0997 13.5"/></svg>
+            <a href="https://4pda.to/forum/dl/post/36823402/Screenshot_2026-12-21_ru.maximoff.apktool.jpg">shot</a>
+            <div>Версия: 105.1.5290.92006</div>
+            </body></html>
+        """.trimIndent()
+        val (ver, url) = SourceClients.parseFourPdaTopicHtml(svgHtml, "")
+        assertEquals("105.1.5290.92006", ver)
+        assertEquals(null, url)
+
+        val candidates = ru.evilraider.upreinst.data.RuleEngine.extractSampleCandidates(
+            svgHtml,
+            "https://4pda.to/forum/index.php?showtopic=438451"
+        )
+        assertEquals(0, candidates.getJSONArray("fourPdaDownloads").length())
+
+        assertEquals(
+            "105.1.5290.92006",
+            VersionComparator.extractFirstVersion("Opera_105_1_5290_92006_Generic_Opera_arm8_LZMA.zip")
+        )
+    }
+
+    @Test
+    fun fourPdaMultiStageParserPrefersModSpoilerAndSkipsQuotes() {
+        val html = """
+            <html><head><title>Opera - 4PDA</title></head><body>
+            <div class="pagination"><a href="#">1586 страниц</a></div>
+            <div data-post="20099389"><div class="post_body ">
+                <div class="post-block spoil close"><div class="block-title">Прошлые версии</div><div class="block-body">
+                    <b>Версия: 90.0.4752.84419</b> <a href="https://4pda.to/forum/index.php?showtopic=438451&amp;view=findpost&amp;p=137647336">Без рекламы (Котфуций)</a><br>
+                </div></div>
+                <div class="post-block spoil close"><div class="block-title">Модификации</div><div class="block-body">
+                    <b>Версия: 105.0.5290.91908</b> <a href="https://4pda.to/forum/index.php?showtopic=438451&amp;view=findpost&amp;p=146509363">Без рекламы в ленте. (Android 12L+) (Котфуций 🐾)</a><br>
+                    <b>Версия: 104.3.5262.91672</b> <a href="https://4pda.to/forum/index.php?showtopic=438451&amp;view=findpost&amp;p=146325826">Mod by vadj</a><br>
+                </div></div>
+            </div></div>
+            <div data-post="146671550">
+                <span class="post_date">25.12.26, 19:00 | #31710</span>
+                <span class="post_nick"><a title="Вставить ник">IMSTILL</a></span>
+                <div class="post_body ">
+                    <div class="post-block quote"><div class="block-title">Котфуций</div><div class="block-body">
+                        <a href="https://4pda.to/forum/dl/post/999/Opera_105.0.5290.91908_quoted.apk">old quoted</a>
+                    </div></div>
+                    А почему реклама осталась?
+                </div>
+            </div>
+            </body></html>
+        """.trimIndent()
+
+        assertEquals("438451", ru.evilraider.upreinst.net.FourPdaParser.extractTopicId("https://4pda.to/forum/lofiversion/index.php?t438451-31700.html"))
+        assertEquals(1586, ru.evilraider.upreinst.net.FourPdaParser.extractTotalPages(html))
+
+        val headerCands = ru.evilraider.upreinst.net.FourPdaParser.parseHeaderCandidates(
+            topicHtml = html,
+            topicId = "438451",
+            patterns = listOf("котфуций"),
+            preferredAbi = "arm64-v8a",
+            preferredModder = "Котфуций",
+            installedVersion = "103.0.5234.90813"
+        )
+        assertTrue(headerCands.isNotEmpty())
+        val (topHeader, _) = ru.evilraider.upreinst.net.FourPdaParser.selectTopCandidates(headerCands, emptyList(), 5, 5)
+        assertEquals("105.0.5290.91908", topHeader.first().version)
+        assertEquals(146509363L, topHeader.first().postId)
+        assertEquals(ru.evilraider.upreinst.net.CandidateOrigin.HEADER_MOD, topHeader.first().origin)
+
+        val postCands = ru.evilraider.upreinst.net.FourPdaParser.parsePagePostsCandidates(
+            pageHtml = html,
+            topicId = "438451",
+            patterns = listOf("котфуций"),
+            preferredAbi = "arm64-v8a",
+            preferredModder = "Котфуций",
+            installedVersion = "103.0.5234.90813"
+        )
+        // Quoted attachment MUST be ignored!
+        assertEquals(0, postCands.size)
+    }
+
+    @Test
+    fun fourPdaPostAttachmentExtractorSelectsAbiAndIgnoresBadFiles() {
+        val postHtml = """
+            <div data-post="146509363"><div class="post_body ">
+                <a href="https://4pda.to/forum/dl/post/1/Screenshot_ru.maximoff.apktool.jpg">shot</a>
+                <a href="https://4pda.to/forum/dl/post/2/Opera_105.0.5290_x86.apk">x86</a>
+                <a href="https://4pda.to/forum/dl/post/3/Opera_105.0.5290_arm64-v8a_maxAPI28.apk">old api</a>
+                <a href="https://4pda.to/forum/dl/post/4/Opera_105.0.5290_arm8_LZMA.zip">arm8</a>
+            </div></div>
+        """.trimIndent()
+        val (ver, url) = ru.evilraider.upreinst.net.FourPdaParser.extractBestAttachmentFromPostHtml(
+            html = postHtml,
+            targetPostId = 146509363L,
+            preferredAbi = "arm64-v8a",
+            deviceSdk = 35
+        )
+        assertEquals("105.0.5290", ver)
+        assertEquals("https://4pda.to/forum/dl/post/4/Opera_105.0.5290_arm8_LZMA.zip", url)
+    }
+
+    @Test
+    fun apkInspectorSha256RuleV2AndRulesPackWork() {
+        val hex = ru.evilraider.upreinst.util.ApkInspector.computeSha256Hex("upreinst".toByteArray(Charsets.UTF_8))
+        assertEquals(64, hex.length)
+
+        val rule = ru.evilraider.upreinst.data.ParserRule(
+            targetRecordId = "seed:opera_mod",
+            sourceType = SourceType.FOUR_PDA,
+            sourceUrl = "https://4pda.to/forum/index.php?showtopic=438451",
+            assetRegex = "котфуций",
+            scanLastPages = 7,
+            preferModder = "Котфуций",
+            spoilerHint = "Модификации",
+            requireModKeywords = true
+        )
+        assertFalse(rule.hasHtmlSelectors()) // Smart 4PDA rule stays on multi-page parser!
+        assertEquals(rule, ru.evilraider.upreinst.data.ParserRule.fromJson(rule.toJson()))
+
+        val rec = AppRecord(
+            id = "seed:opera_mod",
+            displayName = "Opera",
+            installedCertSha256 = hex,
+            preferredModder = "Котфуций",
+            pendingAltModVersion = "105.1",
+            pendingAltModUrl = "https://4pda.to/forum/dl/post/1/mod.apk",
+            pendingAltModAuthor = "vadj",
+            pendingAltModDetectedAtMs = 123456L
+        )
+        assertEquals(rec, AppRecord.fromJson(rec.toJson()))
+        assertTrue(rec.statusDetailsText().contains("Котфуций"))
+
+        val packFile = java.io.File("../UpReInst_rules_pack.json").takeIf { it.exists() }
+            ?: java.io.File("UpReInst_rules_pack.json")
+        assertTrue("UpReInst_rules_pack.json should exist", packFile.exists())
+        val parsed = ru.evilraider.upreinst.data.RulePackManager
+            .parseRulePackBytes(packFile.readBytes(), packFile.name)
+            .getOrThrow()
+        assertEquals(24, parsed.size)
+        assertTrue(parsed.any { it.packageOrModuleId == "com.opera.browser" && it.scanLastPages == 7 })
+    }
 }

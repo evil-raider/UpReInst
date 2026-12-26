@@ -230,14 +230,35 @@ class AppsFragment : Fragment() {
         val nowMs = System.currentTimeMillis()
         val staleDays = app.settings.effectiveLlmStaleDays(rec)
         val details = rec.statusDetailsText(nowMs, staleDays)
-        val dialog = AlertDialog.Builder(requireContext())
+        val builder = AlertDialog.Builder(requireContext())
             .setTitle(rec.displayName)
             .setMessage(details)
             .setPositiveButton("Карточка") { _, _ ->
                 RecordEditorSheet.newInstance(rec.id).show(parentFragmentManager, "edit")
             }
             .setNegativeButton("Закрыть", null)
-            .show()
+        if (rec.sourceType == SourceType.FOUR_PDA && rec.effectiveOpenUrl().isNotBlank()) {
+            builder.setNeutralButton("Кандидаты 4PDA") { _, _ ->
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val cached = ru.evilraider.upreinst.net.SourceClients.cachedFourPdaCandidates[rec.id]
+                    val cands = if (cached != null && (cached.first.isNotEmpty() || cached.second.isNotEmpty())) {
+                        cached.first + cached.second
+                    } else {
+                        toast("Ищу кандидатов на 4PDA…")
+                        withContext(Dispatchers.IO) {
+                            val r = ru.evilraider.upreinst.net.SourceClients.checkFourPda(
+                                rec, app.settings.fourPdaCookie, preferredAbi = app.settings.preferredAbi
+                            )
+                            r.headerCandidates + r.recentCandidates
+                        }
+                    }
+                    if (isAdded) {
+                        FourPdaCandidatePicker.show(requireContext(), viewLifecycleOwner.lifecycleScope, app, rec, cands)
+                    }
+                }
+            }
+        }
+        val dialog = builder.show()
         dialog.findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
     }
 
@@ -268,6 +289,15 @@ class AppsFragment : Fragment() {
                 UpdateEngine(app, app.db, app.settings).runFullCycleForRecord(rec)
             }
             toast("${rec.displayName}: ${result.message}")
+            if (isAdded && !result.installed && result.fourPdaCandidates.isNotEmpty()) {
+                FourPdaCandidatePicker.show(
+                    requireContext(),
+                    viewLifecycleOwner.lifecycleScope,
+                    app,
+                    result.record,
+                    result.fourPdaCandidates
+                )
+            }
         }
     }
 

@@ -15,6 +15,9 @@ object VersionComparator {
     private val VERSION_IN_TEXT = Regex(
         """(?i)(?:^|[\s_\-/]|v\.?)\s*(\d+(?:\.\d+){1,4})(?:[\s_\-+a-zA-Z0-9.()]*|$)"""
     )
+    private val VERSION_UNDERSCORE_IN_TEXT = Regex(
+        """(?:^|[\s_\-/]|v\.?)(\d+(?:_\d+){2,4})(?:[\s_\-+a-zA-Z0-9.()]*|$)"""
+    )
     private val HASH_SUFFIX = Regex("""-[0-9a-f]{7,40}$""", RegexOption.IGNORE_CASE)
     private val PRERELEASE_REGEX = Regex("""(?i)(?:^|[._\-])(alpha|a|beta|b|rc|pre|mod|r)[\s._\-]?(\d+)?""")
 
@@ -112,7 +115,8 @@ object VersionComparator {
 
     fun extractFirstVersion(text: String?): String? {
         if (text.isNullOrBlank()) return null
-        return VERSION_IN_TEXT.find(text)?.groupValues?.getOrNull(1)
+        VERSION_IN_TEXT.find(text)?.groupValues?.getOrNull(1)?.let { return it }
+        return VERSION_UNDERSCORE_IN_TEXT.find(text)?.groupValues?.getOrNull(1)?.replace('_', '.')
     }
 
     /**

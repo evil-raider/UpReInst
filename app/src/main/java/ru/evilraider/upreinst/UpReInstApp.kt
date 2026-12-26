@@ -8,6 +8,7 @@ import kotlinx.coroutines.launch
 import ru.evilraider.upreinst.data.AppDatabase
 import ru.evilraider.upreinst.data.SettingsStore
 import ru.evilraider.upreinst.queue.QueueManager
+import ru.evilraider.upreinst.util.AppLog
 import ru.evilraider.upreinst.util.Notifier
 import ru.evilraider.upreinst.work.WorkScheduler
 
@@ -27,6 +28,8 @@ class UpReInstApp : Application() {
     override fun onCreate() {
         super.onCreate()
         settings = SettingsStore(this)
+        AppLog.init(this, settings.detailedLoggingEnabled)
+        ru.evilraider.upreinst.net.SourceClients.proxySettingsProvider = { settings }
         db = AppDatabase(this)
         queueManager = QueueManager(this, db)
         Notifier.createChannels(this)

@@ -134,12 +134,23 @@ class SettingsFragment : Fragment() {
             exportRulesToShare(app)
         }
         b.btnShowLog.setOnClickListener {
-            AlertDialog.Builder(requireContext())
-                .setTitle("Лог UpReInst")
-                .setMessage(AppLog.dump().ifBlank { "Лог пока пуст" })
-                .setPositiveButton("Закрыть", null)
-                .setNeutralButton("Очистить") { _, _ -> AppLog.clear() }
+            val filesCount = AppLog.listLogFiles().size
+            val sizeKb = AppLog.totalLogSizeBytes() / 1024L
+            val title = "Лог UpReInst ($filesCount дн., $sizeKb КБ)"
+            val dlg = AlertDialog.Builder(requireContext())
+                .setTitle(title)
+                .setMessage(AppLog.dump(maxLines = 250).ifBlank { "Лог пока пуст" })
+                .setPositiveButton("Поделиться ZIP") { _, _ -> shareLogsZip(app) }
+                .setNeutralButton("Очистить") { _, _ ->
+                    AppLog.clear()
+                    toast("Логи очищены")
+                }
+                .setNegativeButton("Закрыть", null)
                 .show()
+            dlg.findViewById<android.widget.TextView>(android.R.id.message)?.apply {
+                setTextIsSelectable(true)
+                textSize = 11f
+            }
         }
         b.btnOverlayPerm.setOnClickListener {
             val uri = Uri.parse("package:${requireContext().packageName}")
@@ -221,6 +232,36 @@ class SettingsFragment : Fragment() {
         startActivity(Intent.createChooser(shareIntent, "Экспорт правил (${withRules.size} шт.)"))
     }
 
+    private fun shareLogsZip(app: UpReInstApp) {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+        val exportsDir = File(requireContext().cacheDir, "exports").apply { mkdirs() }
+        val cutoff = System.currentTimeMillis() - 86_400_000L
+        exportsDir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { runCatching { it.delete() } }
+        val outZip = File(exportsDir, "UpReInst_logs_$stamp.zip")
+        viewLifecycleOwner.lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { AppLog.exportLogsZip(app, app.settings, outZip) }
+            }
+            if (!isAdded) return@launch
+            res.onSuccess { file ->
+                val uri = FileProvider.getUriForFile(
+                    requireContext(),
+                    "${requireContext().packageName}.fileprovider",
+                    file
+                )
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/zip"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, file.name)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(shareIntent, "Логи UpReInst (${file.length() / 1024} КБ)"))
+            }.onFailure { err ->
+                toast("Ошибка экспорта логов: ${err.message}")
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         val app = requireActivity().application as UpReInstApp
@@ -258,6 +299,12 @@ class SettingsFragment : Fragment() {
         b.spinnerAbi.setSelection(curAbiIdx)
         b.editDriveClientId.setText(s.driveClientId)
         b.editGithubToken.setText(s.githubToken)
+        b.switchDetailedLogging.isChecked = s.detailedLoggingEnabled
+        b.switchSocks5Enabled.isChecked = s.socks5Enabled
+        b.editSocks5Host.setText(s.socks5Host)
+        b.editSocks5Port.setText(if (s.socks5Port > 0) s.socks5Port.toString() else "1080")
+        b.editSocks5User.setText(s.socks5Username)
+        b.editSocks5Pass.setText(s.socks5Password)
         b.versionFooter.text = "UpReInst v${BuildConfig.VERSION_NAME} (Root-only)"
         refreshSummary(app)
     }
@@ -270,11 +317,14 @@ class SettingsFragment : Fragment() {
         val ruleCount = all.count { it.customRule?.enabled == true }
         val excludedCount = all.count { it.isExcluded }
         val llmInfo = if (s.llmStaleDays > 0) "${s.llmStaleDays}д" else "авто ${s.autoUpdateIntervalDays}д / руч. ${s.manualReviewIntervalDays}д"
+        val proxyInfo = if (s.isSocks5Active()) "${s.socks5Host}:${s.socks5Port}" else "выкл."
+        val logInfo = if (s.detailedLoggingEnabled) "подробный" else "обычный"
         b.statusSummary.text =
             "Автообн.: ${fmt(s.lastAutoUpdateEpochMs)} • Ручн.: ${fmt(s.lastManualNotifyEpochMs)}\n" +
             "Бэкап: ${fmt(s.lastBackupEpochMs)} (лок. $localCount/${s.backupKeepCount}) • Drive: ${fmt(s.lastDriveBackupEpochMs)}\n" +
             "4PDA куки: ${if (s.fourPdaCookie.isNotBlank()) "сохранены" else "нет"} • Правила: $ruleCount • Исключ.: $excludedCount\n" +
-            "Порог LLM: $llmInfo • ABI: ${s.preferredAbi} • Overlay: ${if (app.queueManager.canDrawOverlays()) "OK" else "нет права"}"
+            "Порог LLM: $llmInfo • ABI: ${s.preferredAbi} • Overlay: ${if (app.queueManager.canDrawOverlays()) "OK" else "нет права"}\n" +
+            "SOCKS5: $proxyInfo • Лог: $logInfo (${AppLog.listLogFiles().size} дн.)"
         b.driveStatusText.text = if (s.isDriveConnected()) {
             "Подключён: ${s.driveConnectedEmail.ifBlank { "OAuth OK" }}"
         } else {
@@ -301,6 +351,13 @@ class SettingsFragment : Fragment() {
         s.preferredAbi = abiKeys.getOrElse(b.spinnerAbi.selectedItemPosition) { "auto" }
         s.driveClientId = b.editDriveClientId.text?.toString().orEmpty()
         s.githubToken = b.editGithubToken.text?.toString().orEmpty()
+        s.detailedLoggingEnabled = b.switchDetailedLogging.isChecked
+        AppLog.detailedEnabled = s.detailedLoggingEnabled
+        s.socks5Enabled = b.switchSocks5Enabled.isChecked
+        s.socks5Host = b.editSocks5Host.text?.toString().orEmpty()
+        s.socks5Port = b.editSocks5Port.text?.toString()?.toIntOrNull() ?: 1080
+        s.socks5Username = b.editSocks5User.text?.toString().orEmpty()
+        s.socks5Password = b.editSocks5Pass.text?.toString().orEmpty()
         WorkScheduler.scheduleAll(app, s)
         refreshSummary(app)
         if (!silent) toast("Настройки сохранены, расписание обновлено")

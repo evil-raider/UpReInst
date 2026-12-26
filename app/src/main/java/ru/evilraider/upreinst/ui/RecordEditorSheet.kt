@@ -123,11 +123,11 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
         b.btnProbeRuStore.setOnClickListener { probeStore(isPlay = false, sourceTypes = sourceTypes, policies = policies) }
 
         if (rec != null) {
-            // App title itself is a compact bordered button that opens the record's link
-            b.btnSheetTitleOpen.text = rec.displayName + if (rec.effectiveOpenUrl().isNotBlank()) "  ↗" else ""
+            // App title button launches the installed app (source link is in column 2 of the main list)
+            b.btnSheetTitleOpen.text = rec.displayName
             b.btnSheetTitleOpen.setOnClickListener {
-                LinkLauncher.openRecord(requireContext(), buildRecordFromForm(rec.id))
-                    .onFailure { toast("Не удалось открыть: ${it.message}") }
+                LinkLauncher.openInstalledApp(requireContext(), rec.packageOrModuleId, rec.entryType)
+                    .onFailure { toast(it.message ?: "Не удалось запустить приложение") }
             }
             b.sheetPackageReadonly.visibility = View.VISIBLE
             b.sheetPackageReadonly.text = rec.packageOrModuleId.ifBlank { "Без packageName" }
@@ -196,7 +196,23 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
                     if (isAdded) {
                         b.btnSheetRunCycle.isEnabled = true
                         toast(result.message)
-                        if (result.success) {
+                        if (result.installed) {
+                            allowCloseWithoutPrompt = true
+                            dismissAllowingStateLoss()
+                        } else if (result.fourPdaCandidates.isNotEmpty()) {
+                            FourPdaCandidatePicker.show(
+                                requireContext(),
+                                viewLifecycleOwner.lifecycleScope,
+                                app,
+                                result.record,
+                                result.fourPdaCandidates
+                            ) {
+                                if (isAdded) {
+                                    allowCloseWithoutPrompt = true
+                                    dismissAllowingStateLoss()
+                                }
+                            }
+                        } else if (result.success) {
                             allowCloseWithoutPrompt = true
                             dismissAllowingStateLoss()
                         }
@@ -311,7 +327,7 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
                             b.spinnerSourceType.setSelection(sourceTypes.indexOf(SourceType.GOOGLE_PLAY).coerceAtLeast(0))
                             b.spinnerPolicy.setSelection(policies.indexOf(UpdatePolicy.STORE_AUTO).coerceAtLeast(0))
                             b.editSourceUrl.setText(playUrl)
-                            b.btnSheetTitleOpen.text = (existing?.displayName ?: info.title) + "  ↗"
+                            b.btnSheetTitleOpen.text = (existing?.displayName ?: info.title)
                             toast("Привязано к Google Play — нажми «Сохранить»")
                         }
                         .setNegativeButton("Отмена", null)
@@ -344,14 +360,14 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
                             b.spinnerSourceType.setSelection(sourceTypes.indexOf(SourceType.RUSTORE).coerceAtLeast(0))
                             b.spinnerPolicy.setSelection(policies.indexOf(UpdatePolicy.AUTO).coerceAtLeast(0))
                             b.editSourceUrl.setText(rsUrl)
-                            b.btnSheetTitleOpen.text = (existing?.displayName ?: info.appName.ifBlank { pkg }) + "  ↗"
+                            b.btnSheetTitleOpen.text = (existing?.displayName ?: info.appName.ifBlank { pkg })
                             toast("Привязано к RuStore (Root) — нажми «Сохранить»")
                         }
                         .setNeutralButton("Авто (магазин)") { _, _ ->
                             b.spinnerSourceType.setSelection(sourceTypes.indexOf(SourceType.RUSTORE).coerceAtLeast(0))
                             b.spinnerPolicy.setSelection(policies.indexOf(UpdatePolicy.STORE_AUTO).coerceAtLeast(0))
                             b.editSourceUrl.setText(rsUrl)
-                            b.btnSheetTitleOpen.text = (existing?.displayName ?: info.appName.ifBlank { pkg }) + "  ↗"
+                            b.btnSheetTitleOpen.text = (existing?.displayName ?: info.appName.ifBlank { pkg })
                             toast("Привязано к RuStore (сам магазин) — нажми «Сохранить»")
                         }
                         .setNegativeButton("Отмена", null)
@@ -462,6 +478,8 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             sourceType != SourceType.GOOGLE_PLAY &&
             isOldStoreUrl
         ) "" else rawSrcUrl
+        val urlChanged = base != null && base.sourceUrl.trim() != cleanedSrcUrl
+        val resetStale = sourceChanged || urlChanged
         val isExcluded = policy == UpdatePolicy.EXCLUDED
         val upstreamCleared = upRepo.isBlank()
 
@@ -482,17 +500,17 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             updatePolicy = policy,
             note = b.editNote.text?.toString()?.trim().orEmpty(),
             installState = base?.installState ?: InstallState.UNKNOWN,
-            // Reset stale cached source info when user changes sourceType (e.g. RuStore -> 4PDA)
-            latestVersion = if (sourceChanged) "" else base?.latestVersion.orEmpty(),
-            latestAssetUrl = if (sourceChanged) "" else base?.latestAssetUrl.orEmpty(),
-            latestPostUrl = if (sourceChanged) "" else base?.latestPostUrl.orEmpty(),
-            lastHeadSignature = if (sourceChanged) "" else base?.lastHeadSignature.orEmpty(),
+            // Reset stale cached source info when user changes sourceType or sourceUrl
+            latestVersion = if (resetStale) "" else base?.latestVersion.orEmpty(),
+            latestAssetUrl = if (resetStale) "" else base?.latestAssetUrl.orEmpty(),
+            latestPostUrl = if (resetStale) "" else base?.latestPostUrl.orEmpty(),
+            lastHeadSignature = if (resetStale) "" else base?.lastHeadSignature.orEmpty(),
             latestUpstreamVersion = if (upstreamCleared) "" else base?.latestUpstreamVersion.orEmpty(),
             upstreamUpdateAvailable = if (upstreamCleared) false else (base?.upstreamUpdateAvailable ?: false),
-            hasAutoUpdateReady = if (sourceChanged || isExcluded) false else (base?.hasAutoUpdateReady ?: false),
-            lastError = if (sourceChanged || isExcluded) "" else base?.lastError.orEmpty(),
-            needsManualReview = if (sourceChanged || isExcluded) false else (base?.needsManualReview ?: false),
-            manualReason = if (sourceChanged || isExcluded) "" else base?.manualReason.orEmpty(),
+            hasAutoUpdateReady = if (resetStale || isExcluded) false else (base?.hasAutoUpdateReady ?: false),
+            lastError = if (resetStale || isExcluded) "" else base?.lastError.orEmpty(),
+            needsManualReview = if (resetStale || isExcluded) false else (base?.needsManualReview ?: false),
+            manualReason = if (resetStale || isExcluded) "" else base?.manualReason.orEmpty(),
             playAutoUpdateDisabled = if (sourceType == SourceType.GOOGLE_PLAY) {
                 base?.playAutoUpdateDisabled ?: false
             } else false

@@ -55,10 +55,19 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
 
     private fun runMigrations() {
         val migV105Done = getKvString("mig_v105_4pda_mods") == "1"
+        val migV1012Done = getKvString("mig_v1012_gp_and_seeds") == "1"
         val current = getAllRecordsInternal()
+        val byPkgLower = current.filter { it.packageOrModuleId.isNotBlank() }
+            .associateBy { it.packageOrModuleId.lowercase() }
         var changed = false
         val toDelete = mutableListOf<String>()
         val toUpsert = mutableListOf<AppRecord>()
+
+        val ghostToRealPkg = mapOf(
+            "sk.michalec.simpledigiclockwidget" to "sk.michalec.DigiClockWidgetPro",
+            "ua.com.streamsoft.pingtools" to "ua.com.streamsoft.pingtoolspro",
+            "com.vrem.wifianalyzer" to "abdelrahman.wifianalyzerpro"
+        )
 
         for (rec in current) {
             if (rec.id in PresetSeedData.REMOVED_NOTE_IDS) {
@@ -102,6 +111,55 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                     )
                 }
             }
+            // One-time v1.0.12 migration:
+            // 1) Set Google Play apps to STORE_AUTO (unless auto-update is explicitly disabled in Play DB)
+            // 2) Clear bogus 4PDA SVG logo version "12.5227"
+            // 3) Fill verified upstream for Iconify fork
+            // 4) Remove unused free-version seed ghosts when the real Pro package is already installed
+            if (!migV1012Done) {
+                if (updated.sourceType == SourceType.GOOGLE_PLAY &&
+                    updated.updatePolicy == UpdatePolicy.MANUAL &&
+                    !updated.playAutoUpdateDisabled
+                ) {
+                    updated = updated.copy(
+                        updatePolicy = UpdatePolicy.STORE_AUTO,
+                        needsManualReview = if (updated.lastError.isBlank() && !updated.upstreamUpdateAvailable) false else updated.needsManualReview,
+                        manualReason = if (updated.lastError.isBlank() && !updated.upstreamUpdateAvailable) "" else updated.manualReason
+                    )
+                }
+                if (updated.latestVersion == "12.5227" || updated.manualReason.contains("12.5227")) {
+                    updated = updated.copy(
+                        latestVersion = if (updated.latestVersion == "12.5227") "" else updated.latestVersion,
+                        needsManualReview = if (updated.manualReason.contains("12.5227")) false else updated.needsManualReview,
+                        manualReason = if (updated.manualReason.contains("12.5227")) "" else updated.manualReason
+                    )
+                }
+                if (updated.sourceUrl.contains("evil-raider/Iconify", ignoreCase = true) && updated.upstreamRepo.isBlank()) {
+                    updated = updated.copy(upstreamRepo = "Mahmud0808/Iconify", isLlmFork = true)
+                }
+                val realPkg = ghostToRealPkg[updated.packageOrModuleId.lowercase()]
+                if (realPkg != null && updated.installState != InstallState.INSTALLED && updated.id.startsWith("seed:")) {
+                    val realRec = byPkgLower[realPkg.lowercase()]
+                    if (realRec != null && realRec.installState == InstallState.INSTALLED) {
+                        // Preserve any user-entered 4PDA topic link/regex onto the real Pro record before removing ghost
+                        if (realRec.sourceUrl.isBlank() && updated.sourceUrl.isNotBlank()) {
+                            val mergedReal = realRec.copy(
+                                sourceType = if (realRec.sourceType == SourceType.UNKNOWN) updated.sourceType else realRec.sourceType,
+                                sourceUrl = updated.sourceUrl,
+                                assetRegex = realRec.assetRegex.ifBlank { updated.assetRegex },
+                                needsManualReview = false,
+                                manualReason = ""
+                            )
+                            val existingIdx = toUpsert.indexOfFirst { it.id == mergedReal.id }
+                            if (existingIdx >= 0) toUpsert[existingIdx] = mergedReal else toUpsert.add(mergedReal)
+                            changed = true
+                        }
+                        toDelete.add(updated.id)
+                        changed = true
+                        continue
+                    }
+                }
+            }
             // If we fixed a seeded package ID, drop any duplicate auto-added `app:<pkg>` ghost row
             if (fixedPkg != null) {
                 val dupId = "app:$fixedPkg"
@@ -113,7 +171,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                     toDelete.add(dupModId)
                 }
             }
-            if (updated != rec) {
+            if (updated != rec && toUpsert.none { it.id == updated.id }) {
                 toUpsert.add(updated)
                 changed = true
             }
@@ -141,6 +199,9 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         }
         if (!migV105Done) {
             putKvString("mig_v105_4pda_mods", "1")
+        }
+        if (!migV1012Done) {
+            putKvString("mig_v1012_gp_and_seeds", "1")
         }
     }
 

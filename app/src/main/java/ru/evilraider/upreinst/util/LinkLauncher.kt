@@ -3,11 +3,45 @@ package ru.evilraider.upreinst.util
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import ru.evilraider.upreinst.data.AppRecord
+import ru.evilraider.upreinst.data.EntryType
 import ru.evilraider.upreinst.data.SourceType
 
 object LinkLauncher {
+
+    fun openInstalledApp(
+        context: Context,
+        packageName: String,
+        entryType: EntryType
+    ): Result<Unit> = runCatching {
+        if (entryType == EntryType.KERNELSU_MODULE) {
+            throw IllegalStateException("Модуль KernelSU нельзя запустить как приложение")
+        }
+        val pkg = packageName.trim()
+        if (pkg.isBlank()) {
+            throw IllegalStateException("У записи нет packageName")
+        }
+        val pm = context.packageManager
+        val launchIntent = pm.getLaunchIntentForPackage(pkg)
+        if (launchIntent == null) {
+            val isInstalled = try {
+                pm.getPackageInfo(pkg, 0)
+                true
+            } catch (_: PackageManager.NameNotFoundException) {
+                false
+            }
+            val msg = if (isInstalled) {
+                "У приложения нет экрана запуска"
+            } else {
+                "Приложение не установлено ($pkg)"
+            }
+            throw IllegalStateException(msg)
+        }
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(launchIntent)
+    }
 
     fun openRecord(context: Context, record: AppRecord): Result<Unit> = runCatching {
         val url = record.effectiveOpenUrl()

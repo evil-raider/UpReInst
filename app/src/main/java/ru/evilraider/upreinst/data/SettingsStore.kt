@@ -74,6 +74,32 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(K_PREFERRED_ABI, "auto").orEmpty().ifBlank { "auto" }
         set(value) = prefs.edit().putString(K_PREFERRED_ABI, value.trim().ifBlank { "auto" }).apply()
 
+    var detailedLoggingEnabled: Boolean
+        get() = prefs.getBoolean(K_DETAILED_LOGGING, true)
+        set(value) = prefs.edit().putBoolean(K_DETAILED_LOGGING, value).apply()
+
+    var socks5Enabled: Boolean
+        get() = prefs.getBoolean(K_SOCKS5_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(K_SOCKS5_ENABLED, value).apply()
+
+    var socks5Host: String
+        get() = prefs.getString(K_SOCKS5_HOST, "127.0.0.1").orEmpty().ifBlank { "127.0.0.1" }
+        set(value) = prefs.edit().putString(K_SOCKS5_HOST, value.trim().ifBlank { "127.0.0.1" }).apply()
+
+    var socks5Port: Int
+        get() = prefs.getInt(K_SOCKS5_PORT, 1080).coerceIn(0, 65535)
+        set(value) = prefs.edit().putInt(K_SOCKS5_PORT, value.coerceIn(0, 65535)).apply()
+
+    var socks5Username: String
+        get() = prefs.getString(K_SOCKS5_USER, "").orEmpty()
+        set(value) = prefs.edit().putString(K_SOCKS5_USER, value.trim()).apply()
+
+    var socks5Password: String
+        get() = prefs.getString(K_SOCKS5_PASS, "").orEmpty()
+        set(value) = prefs.edit().putString(K_SOCKS5_PASS, value).apply()
+
+    fun isSocks5Active(): Boolean = socks5Enabled && socks5Host.isNotBlank() && socks5Port in 1..65535
+
     // Timestamps
     var lastAutoUpdateEpochMs: Long
         get() = prefs.getLong(K_LAST_AUTO_UPDATE, 0L)
@@ -153,6 +179,11 @@ class SettingsStore(context: Context) {
         put("launcherPackage", launcherPackage)
         put("autoReturnDelayMs", autoReturnDelayMs)
         put("preferredAbi", preferredAbi)
+        put("detailedLoggingEnabled", detailedLoggingEnabled)
+        put("socks5Enabled", socks5Enabled)
+        put("socks5Host", socks5Host)
+        put("socks5Port", socks5Port)
+        put("socks5Username", socks5Username)
         put("driveClientId", driveClientId)
         put("driveFolderId", driveFolderId)
     }
@@ -171,6 +202,13 @@ class SettingsStore(context: Context) {
         if (obj.has("launcherPackage")) launcherPackage = obj.optString("launcherPackage", "net.ohrz.lawndesk")
         if (obj.has("autoReturnDelayMs")) autoReturnDelayMs = obj.optLong("autoReturnDelayMs", 1500L)
         if (obj.has("preferredAbi")) preferredAbi = obj.optString("preferredAbi", "auto")
+        if (obj.has("detailedLoggingEnabled")) detailedLoggingEnabled = obj.optBoolean("detailedLoggingEnabled", true)
+        if (obj.has("socks5Enabled")) socks5Enabled = obj.optBoolean("socks5Enabled", false)
+        if (obj.has("socks5Host")) socks5Host = obj.optString("socks5Host", "127.0.0.1")
+        if (obj.has("socks5Port")) socks5Port = obj.optInt("socks5Port", 1080)
+        if (obj.has("socks5Username") && socks5Username.isBlank()) {
+            socks5Username = obj.optString("socks5Username")
+        }
         if (obj.has("driveClientId") && driveClientId.isBlank()) {
             driveClientId = obj.optString("driveClientId")
         }
@@ -196,6 +234,12 @@ class SettingsStore(context: Context) {
         private const val K_FOUR_PDA_COOKIE = "four_pda_cookie"
         private const val K_GITHUB_TOKEN = "github_token"
         private const val K_PREFERRED_ABI = "preferred_abi"
+        private const val K_DETAILED_LOGGING = "detailed_logging_enabled"
+        private const val K_SOCKS5_ENABLED = "socks5_enabled"
+        private const val K_SOCKS5_HOST = "socks5_host"
+        private const val K_SOCKS5_PORT = "socks5_port"
+        private const val K_SOCKS5_USER = "socks5_user"
+        private const val K_SOCKS5_PASS = "socks5_pass"
         private const val K_LAST_AUTO_UPDATE = "last_auto_update"
         private const val K_LAST_MANUAL_NOTIFY = "last_manual_notify"
         private const val K_LAST_BACKUP = "last_backup"

@@ -119,6 +119,12 @@ data class AppRecord(
     val upstreamUpdateAvailable: Boolean = false,
     val lastHeadSignature: String = "",
     val playAutoUpdateDisabled: Boolean = false,
+    val installedCertSha256: String = "",
+    val preferredModder: String = "",
+    val pendingAltModVersion: String = "",
+    val pendingAltModUrl: String = "",
+    val pendingAltModAuthor: String = "",
+    val pendingAltModDetectedAtMs: Long = 0L,
     val customRule: ParserRule? = null
 ) {
     /** True for any personal LLM app (fork or non-fork smali/custom edit). */
@@ -284,6 +290,16 @@ data class AppRecord(
         if (isPlayAutoUpdateOff) {
             appendLine("Google Play: автообновление выключено.")
         }
+        if (preferredModder.isNotBlank()) {
+            appendLine("Мододел: $preferredModder")
+        }
+        if (installedCertSha256.isNotBlank()) {
+            appendLine("Подпись SHA-256: ${installedCertSha256.take(12)}…")
+        }
+        if (pendingAltModVersion.isNotBlank()) {
+            val who = pendingAltModAuthor.ifBlank { "другой автор" }
+            appendLine("Отложенный альтернативный мод: $pendingAltModVersion ($who)")
+        }
         if (manualReason.isNotBlank()) {
             appendLine()
             appendLine("Причина / действие:")
@@ -345,6 +361,12 @@ data class AppRecord(
         put("upstreamUpdateAvailable", upstreamUpdateAvailable)
         put("lastHeadSignature", lastHeadSignature)
         put("playAutoUpdateDisabled", playAutoUpdateDisabled)
+        put("installedCertSha256", installedCertSha256)
+        put("preferredModder", preferredModder)
+        put("pendingAltModVersion", pendingAltModVersion)
+        put("pendingAltModUrl", pendingAltModUrl)
+        put("pendingAltModAuthor", pendingAltModAuthor)
+        put("pendingAltModDetectedAtMs", pendingAltModDetectedAtMs)
         if (customRule != null) put("customRule", customRule.toJson())
     }
 
@@ -421,6 +443,12 @@ data class AppRecord(
                 upstreamUpdateAvailable = obj.optBoolean("upstreamUpdateAvailable", false),
                 lastHeadSignature = obj.optString("lastHeadSignature"),
                 playAutoUpdateDisabled = obj.optBoolean("playAutoUpdateDisabled", false),
+                installedCertSha256 = obj.optString("installedCertSha256"),
+                preferredModder = obj.optString("preferredModder"),
+                pendingAltModVersion = obj.optString("pendingAltModVersion"),
+                pendingAltModUrl = obj.optString("pendingAltModUrl"),
+                pendingAltModAuthor = obj.optString("pendingAltModAuthor"),
+                pendingAltModDetectedAtMs = obj.optLong("pendingAltModDetectedAtMs", 0L),
                 customRule = parsedRule
             )
         }

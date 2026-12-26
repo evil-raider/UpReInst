@@ -37,7 +37,11 @@ data class ParserRule(
     val postUrlRegex: String = "",
     val charset: String = "",
     val enabled: Boolean = true,
-    val note: String = ""
+    val note: String = "",
+    val scanLastPages: Int = 7,
+    val preferModder: String = "",
+    val spoilerHint: String = "",
+    val requireModKeywords: Boolean = false
 ) {
     fun orderedSearchPatterns(): List<String> =
         listOf(scopeKeyword, assetRegex, assetRegex2, assetRegex3)
@@ -45,11 +49,16 @@ data class ParserRule(
             .filter { it.isNotBlank() }
             .distinct()
 
+    /**
+     * True only when explicit HTML regex selectors or scope keyword override the built-in
+     * smart 4PDA multi-page parser. Pure 4PDA config rules (scanLastPages / preferModder /
+     * spoilerHint / assetRegex) stay routed through the smart 4PDA parser.
+     */
     fun hasHtmlSelectors(): Boolean =
         versionRegex.isNotBlank() ||
             downloadUrlRegex.isNotBlank() ||
             postUrlRegex.isNotBlank() ||
-            orderedSearchPatterns().isNotEmpty()
+            scopeKeyword.isNotBlank()
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("schemaVersion", schemaVersion)
@@ -74,10 +83,14 @@ data class ParserRule(
         put("charset", charset)
         put("enabled", enabled)
         put("note", note)
+        put("scanLastPages", scanLastPages.coerceIn(1, 10))
+        put("preferModder", preferModder)
+        put("spoilerHint", spoilerHint)
+        put("requireModKeywords", requireModKeywords)
     }
 
     companion object {
-        const val SCHEMA_VERSION = 1
+        const val SCHEMA_VERSION = 2
 
         fun fromJson(obj: JSONObject): ParserRule {
             val rawSource = obj.optString("sourceType").trim()
@@ -113,7 +126,11 @@ data class ParserRule(
                 postUrlRegex = obj.optString("postUrlRegex").trim(),
                 charset = obj.optString("charset").trim(),
                 enabled = obj.optBoolean("enabled", true),
-                note = obj.optString("note").trim()
+                note = obj.optString("note").trim(),
+                scanLastPages = obj.optInt("scanLastPages", 7).coerceIn(1, 10),
+                preferModder = obj.optString("preferModder").trim(),
+                spoilerHint = obj.optString("spoilerHint").trim(),
+                requireModKeywords = obj.optBoolean("requireModKeywords", false)
             )
         }
     }
@@ -137,7 +154,7 @@ object RuleEngine {
 
     private val HREF_REGEX = Regex("""href\s*=\s*["']([^"'<>#]+)["']""", RegexOption.IGNORE_CASE)
     private val FOUR_PDA_DL_REGEX = Regex(
-        """((?:https?:)?//4pda\.to/forum/dl/post/\d+/[^"'\s<>]+\.(?:apk|zip))""",
+        """((?:https?:)?//4pda\.to/forum/dl/post/\d+/[^"'\s<>?#]+\.(?:apk|zip))(?=["'\s<>?#]|$)""",
         RegexOption.IGNORE_CASE
     )
     private val GITHUB_REPO_REGEX = Regex(
@@ -431,6 +448,7 @@ object RulePackManager {
                     assetRegex = if (rule.hasHtmlSelectors() || rule.assetRegex.isNotBlank()) rule.assetRegex else match.assetRegex,
                     assetRegex2 = if (rule.hasHtmlSelectors() || rule.assetRegex2.isNotBlank()) rule.assetRegex2 else match.assetRegex2,
                     assetRegex3 = if (rule.hasHtmlSelectors() || rule.assetRegex3.isNotBlank()) rule.assetRegex3 else match.assetRegex3,
+                    preferredModder = rule.preferModder.ifBlank { match.preferredModder },
                     note = rule.note.ifBlank { match.note },
                     customRule = rule,
                     lastError = "",
@@ -464,6 +482,7 @@ object RulePackManager {
                     assetRegex = rule.assetRegex,
                     assetRegex2 = rule.assetRegex2,
                     assetRegex3 = rule.assetRegex3,
+                    preferredModder = rule.preferModder,
                     updatePolicy = rule.updatePolicy ?: UpdatePolicy.MANUAL,
                     note = rule.note,
                     customRule = rule

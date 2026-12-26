@@ -11,9 +11,18 @@ import ru.evilraider.upreinst.data.AppRecord
 import ru.evilraider.upreinst.data.EntryType
 import ru.evilraider.upreinst.data.ParserRule
 import ru.evilraider.upreinst.data.RuleEngine
+import ru.evilraider.upreinst.data.SettingsStore
 import ru.evilraider.upreinst.util.AppLog
 import ru.evilraider.upreinst.util.VersionComparator
 import java.io.File
+import java.io.IOException
+import java.net.Authenticator
+import java.net.InetSocketAddress
+import java.net.PasswordAuthentication
+import java.net.Proxy
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.nio.charset.Charset
 import java.time.Instant
 import java.time.LocalDate
@@ -57,10 +66,35 @@ data class FourPdaCheckResult(
     val downloadUrl: String?,
     val officialVersion: String?,
     val requiresManual: Boolean,
-    val message: String
+    val message: String,
+    val matchedAuthor: String = "",
+    val postUrl: String? = null,
+    val headerCandidates: List<FourPdaCandidate> = emptyList(),
+    val recentCandidates: List<FourPdaCandidate> = emptyList()
 )
 
 object SourceClients {
+
+    val cachedFourPdaCandidates = java.util.concurrent.ConcurrentHashMap<String, Pair<List<FourPdaCandidate>, List<FourPdaCandidate>>>()
+
+    @Volatile
+    var proxySettingsProvider: (() -> SettingsStore?)? = null
+
+    private data class Socks5Config(
+        val host: String,
+        val port: Int,
+        val username: String,
+        val password: String
+    )
+
+    @Volatile
+    private var cachedProxyKey: Socks5Config? = null
+
+    @Volatile
+    private var cachedProxyHttp: OkHttpClient? = null
+
+    @Volatile
+    private var cachedProxyCheckHttp: OkHttpClient? = null
 
     val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -80,6 +114,93 @@ object SourceClients {
             .build()
     }
 
+    private fun currentSocks5Config(): Socks5Config? {
+        val s = proxySettingsProvider?.invoke() ?: return null
+        if (!s.isSocks5Active()) return null
+        return Socks5Config(s.socks5Host, s.socks5Port, s.socks5Username, s.socks5Password)
+    }
+
+    private fun isTelegramUrl(url: String): Boolean =
+        url.contains("://t.me/", ignoreCase = true) ||
+            url.contains("://telegram.me/", ignoreCase = true) ||
+            url.contains("://telegram.org/", ignoreCase = true)
+
+    private fun isRetryableNetworkError(err: Throwable?): Boolean {
+        if (err == null) return false
+        return err is SocketTimeoutException ||
+            err is UnknownHostException ||
+            err is SocketException ||
+            err is javax.net.ssl.SSLException ||
+            (err is IOException && run {
+                val m = err.message.orEmpty().lowercase()
+                m.contains("timeout") || m.contains("timed out") ||
+                    m.contains("refused") || m.contains("reset") ||
+                    m.contains("failed to connect") || m.contains("unreachable") ||
+                    m.contains("broken pipe")
+            })
+    }
+
+    @Synchronized
+    private fun proxyClient(cfg: Socks5Config, forCheck: Boolean): OkHttpClient {
+        if (cachedProxyKey != cfg) {
+            cachedProxyKey = cfg
+            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(cfg.host, cfg.port))
+            if (cfg.username.isNotBlank()) {
+                Authenticator.setDefault(object : Authenticator() {
+                    override fun getPasswordAuthentication(): PasswordAuthentication? {
+                        if (requestorType == RequestorType.PROXY &&
+                            requestingHost.equals(cfg.host, ignoreCase = true) &&
+                            requestingPort == cfg.port
+                        ) {
+                            return PasswordAuthentication(cfg.username, cfg.password.toCharArray())
+                        }
+                        return null
+                    }
+                })
+            } else {
+                Authenticator.setDefault(null)
+            }
+            cachedProxyHttp = OkHttpClient.Builder()
+                .proxy(proxy)
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .build()
+            cachedProxyCheckHttp = OkHttpClient.Builder()
+                .proxy(proxy)
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .callTimeout(22, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .build()
+            AppLog.debug("Proxy", "Configured SOCKS5 ${cfg.host}:${cfg.port} (auth=${cfg.username.isNotBlank()})")
+        }
+        return if (forCheck) cachedProxyCheckHttp!! else cachedProxyHttp!!
+    }
+
+    private fun <T> executeWithRouting(
+        url: String,
+        forCheck: Boolean,
+        block: (OkHttpClient, Boolean) -> T
+    ): T {
+        val cfg = currentSocks5Config()
+        if (cfg != null && isTelegramUrl(url)) {
+            AppLog.debug("Net", "SOCKS5 forced for TG: $url")
+            return block(proxyClient(cfg, forCheck), true)
+        }
+        val directClient = if (forCheck) checkHttp else http
+        return try {
+            block(directClient, false)
+        } catch (e: Exception) {
+            if (cfg != null && isRetryableNetworkError(e)) {
+                AppLog.warn("Net", "Direct failed (${e.javaClass.simpleName}: ${e.message}) -> retrying via SOCKS5: $url")
+                block(proxyClient(cfg, forCheck), true)
+            } else {
+                throw e
+            }
+        }
+    }
+
     private const val UA = "UpReInst/1.0 (Android)"
     private val WINDOWS_1251: Charset = runCatching { Charset.forName("windows-1251") }.getOrDefault(Charsets.UTF_8)
 
@@ -87,7 +208,11 @@ object SourceClients {
     private val GH_URL_REGEX = Regex("""github\.com/([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]+)""")
     private val RUSTORE_VER_REGEX = Regex("""\\?"versionName\\?"\s*:\s*\\?"([0-9][0-9A-Za-z.\-_]*)""")
     private val FOUR_PDA_DL_REGEX = Regex(
-        """((?:https?:)?//4pda\.to/forum/dl/post/\d+/[^"'\s<>]+\.(?:apk|zip))""",
+        """((?:https?:)?//4pda\.to/forum/dl/post/\d+/[^"'\s<>?#]+\.(?:apk|zip))(?=["'\s<>?#]|$)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val NON_CONTENT_REGEX = Regex(
+        """<(?:head|script|style|svg|noscript)\b[^>]*>[\s\S]*?</(?:head|script|style|svg|noscript)>|<!--[\s\S]*?-->""",
         RegexOption.IGNORE_CASE
     )
     private val HTML_TAG_REGEX = Regex("<[^>]+>")
@@ -308,21 +433,28 @@ object SourceClients {
             put("firstInstall", false)
             put("sdkVersion", sdkInt)
         }.toString()
+        val dlUrl = "https://backapi.rustore.ru/applicationData/v2/download-link"
         val req = Request.Builder()
-            .url("https://backapi.rustore.ru/applicationData/v2/download-link")
+            .url(dlUrl)
             .header("User-Agent", UA)
             .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
-        checkHttp.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("RuStore download-link HTTP ${resp.code}")
-            val bodyStr = resp.body?.string().orEmpty()
-            val body = JSONObject(bodyStr).optJSONObject("body")
-                ?: throw IllegalStateException("RuStore download-link: пустой body")
-            val urls = body.optJSONArray("downloadUrls")
-            val urlFromArr = urls?.optJSONObject(0)?.optString("url").orEmpty()
-            val direct = body.optString("apkUrl").ifBlank { urlFromArr }
-            if (direct.isBlank()) throw IllegalStateException("RuStore не вернул ссылку (возможно, платное приложение)")
-            direct
+        executeWithRouting(dlUrl, forCheck = true) { client, viaProxy ->
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    AppLog.debug("RuStore", "download-link appId=$appId HTTP ${resp.code} proxy=$viaProxy")
+                    throw IllegalStateException("RuStore download-link HTTP ${resp.code}")
+                }
+                val bodyStr = resp.body?.string().orEmpty()
+                val body = JSONObject(bodyStr).optJSONObject("body")
+                    ?: throw IllegalStateException("RuStore download-link: пустой body")
+                val urls = body.optJSONArray("downloadUrls")
+                val urlFromArr = urls?.optJSONObject(0)?.optString("url").orEmpty()
+                val direct = body.optString("apkUrl").ifBlank { urlFromArr }
+                if (direct.isBlank()) throw IllegalStateException("RuStore не вернул ссылку (возможно, платное приложение)")
+                AppLog.debug("RuStore", "download-link OK appId=$appId proxy=$viaProxy")
+                direct
+            }
         }
     }
 
@@ -362,19 +494,21 @@ object SourceClients {
             .head()
             .header("User-Agent", UA)
             .build()
-        checkHttp.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-            val etag = resp.header("ETag").orEmpty()
-            val mod = resp.header("Last-Modified").orEmpty()
-            val len = resp.header("Content-Length").orEmpty()
-            val modMs = if (mod.isNotBlank()) {
-                runCatching { ZonedDateTime.parse(mod, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() }
-                    .getOrDefault(0L)
-            } else 0L
-            DirectHeadInfo(
-                signature = listOf(etag, mod, len).joinToString("|"),
-                lastModifiedEpochMs = modMs
-            )
+        executeWithRouting(url, forCheck = true) { client, _ ->
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                val etag = resp.header("ETag").orEmpty()
+                val mod = resp.header("Last-Modified").orEmpty()
+                val len = resp.header("Content-Length").orEmpty()
+                val modMs = if (mod.isNotBlank()) {
+                    runCatching { ZonedDateTime.parse(mod, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() }
+                        .getOrDefault(0L)
+                } else 0L
+                DirectHeadInfo(
+                    signature = listOf(etag, mod, len).joinToString("|"),
+                    lastModifiedEpochMs = modMs
+                )
+            }
         }
     }
 
@@ -414,15 +548,38 @@ object SourceClients {
         ghMatch?.let { "${it.groupValues[1]}/${it.groupValues[2].removeSuffix(".git")}" }
     }
 
+    fun resolveFourPdaCandidateDownload(
+        candidate: FourPdaCandidate,
+        cookie: String,
+        preferredAbi: String = "auto",
+        patterns: List<String> = emptyList()
+    ): Result<String> = runCatching {
+        if (candidate.downloadUrl.isNotBlank()) return@runCatching candidate.downloadUrl
+        val url = candidate.postUrl.trim()
+        require(url.isNotBlank()) { "У кандидата нет ссылки на пост" }
+        val html = executeGet(url, cookie = cookie).getOrThrow()
+        val (_, dl) = FourPdaParser.extractBestAttachmentFromPostHtml(
+            html = html,
+            targetPostId = candidate.postId,
+            patterns = patterns,
+            preferredAbi = preferredAbi,
+            deviceSdk = runCatching { Build.VERSION.SDK_INT }.getOrDefault(34)
+        )
+        dl ?: throw IllegalStateException("В посте нет прямой ссылки на APK/ZIP")
+    }
+
     fun checkFourPda(
         record: AppRecord,
         cookie: String,
-        officialVersionHint: String? = null
+        officialVersionHint: String? = null,
+        preferredAbi: String = "auto"
     ): FourPdaCheckResult {
-        val topicUrl = record.effectiveOpenUrl()
-        if (topicUrl.isBlank()) {
+        val rawUrl = record.effectiveOpenUrl()
+        if (rawUrl.isBlank()) {
             return FourPdaCheckResult(null, null, officialVersionHint, true, "Укажи ссылку на тему 4PDA")
         }
+        val topicId = FourPdaParser.extractTopicId(rawUrl).orEmpty()
+        val topicUrl = if (topicId.isNotBlank()) FourPdaParser.normalizeTopicUrl(rawUrl) else rawUrl
         val htmlRes = executeGet(topicUrl, cookie = cookie)
         val html = htmlRes.getOrElse {
             return FourPdaCheckResult(null, null, officialVersionHint, true, "4PDA недоступен: ${it.message}")
@@ -441,61 +598,198 @@ object SourceClients {
             )
         }
 
-        val rule = record.customRule?.takeIf { it.enabled && it.hasHtmlSelectors() }
-        val customParsed = rule?.let { RuleEngine.applyHtmlRule(html, topicUrl, it) }
-        if (customParsed?.error != null) {
-            return FourPdaCheckResult(null, null, officialVersionHint, true, "Правило: ${customParsed.error}")
+        val rule = record.customRule?.takeIf { it.enabled }
+        val customHtmlRule = rule?.takeIf { it.hasHtmlSelectors() }
+        if (customHtmlRule != null) {
+            val customParsed = RuleEngine.applyHtmlRule(html, topicUrl, customHtmlRule)
+            if (customParsed.error == null && (customParsed.version != null || customParsed.downloadUrl != null)) {
+                val foundVer = customParsed.version
+                val dlUrl = customParsed.downloadUrl
+                val isAutoReady = foundVer != null &&
+                    dlUrl != null &&
+                    cookie.isNotBlank() &&
+                    (officialVersionHint == null || VersionComparator.isSameVersion(foundVer, officialVersionHint))
+                val msg = when {
+                    foundVer != null && record.installedVersion.isNotBlank() &&
+                        VersionComparator.isNewer(foundVer, record.installedVersion) ->
+                        "4PDA [правило]: найдена $foundVer (уст. ${record.installedVersion})"
+                    foundVer != null -> "4PDA [правило]: найдена $foundVer"
+                    else -> "4PDA [правило]: есть ссылка, версия не распознана"
+                }
+                return FourPdaCheckResult(
+                    foundVersion = foundVer,
+                    downloadUrl = dlUrl,
+                    officialVersion = officialVersionHint,
+                    requiresManual = !isAutoReady,
+                    message = msg,
+                    postUrl = customParsed.postUrl
+                )
+            }
         }
+
+        val deviceSdk = runCatching { Build.VERSION.SDK_INT }.getOrDefault(34)
         val keywords = record.orderedSearchPatterns()
-        var matchedKeyword = ""
-        val parsed = if (customParsed != null && (customParsed.version != null || customParsed.downloadUrl != null)) {
-            customParsed.version to customParsed.downloadUrl
-        } else if (keywords.isNotEmpty()) {
-            var hit: Pair<String?, String?> = null to null
-            for (kw in keywords) {
-                val attempt = parseFourPdaTopicHtml(html, kw)
-                if (attempt.first != null || attempt.second != null) {
-                    hit = attempt
-                    matchedKeyword = kw
+        val preferredModder = record.preferredModder.ifBlank { rule?.preferModder.orEmpty() }
+        val spoilerHint = rule?.spoilerHint.orEmpty()
+        val requireModKw = rule?.requireModKeywords ?: false
+        val maxTailPages = (rule?.scanLastPages ?: 7).coerceIn(1, 10)
+
+        // Stage 1: Parse header (prioritizing «Модификации» spoiler over «Прошлые версии»)
+        val headerAll = FourPdaParser.parseHeaderCandidates(
+            topicHtml = html,
+            topicId = topicId,
+            patterns = keywords,
+            preferredAbi = preferredAbi,
+            preferredModder = preferredModder,
+            installedVersion = record.installedVersion,
+            spoilerHint = spoilerHint,
+            requireModKeywords = requireModKw,
+            deviceSdk = deviceSdk
+        )
+        val (topHeaderPreview, _) = FourPdaParser.selectTopCandidates(headerAll, emptyList(), maxHeader = 5, maxRecent = 0)
+        val headerBest = topHeaderPreview.firstOrNull()
+        val headerHasStrongNewer = headerBest != null &&
+            headerBest.score >= 50 &&
+            headerBest.matchedPattern &&
+            headerBest.version.isNotBlank() &&
+            (record.installedVersion.isBlank() || VersionComparator.isNewer(headerBest.version, record.installedVersion))
+
+        // Stage 2: Scan tail pages backwards (up to 7 pages by default, or 1 page if header already has a fresh match)
+        val totalPages = FourPdaParser.extractTotalPages(html)
+        val recentAll = mutableListOf<FourPdaCandidate>()
+        if (topicId.isNotBlank()) {
+            val pagesToScan = if (headerHasStrongNewer) 1 else maxTailPages.coerceAtMost(totalPages)
+            val lowestPage = (totalPages - pagesToScan + 1).coerceAtLeast(1)
+            AppLog.debug("4PDA", "${record.displayName}: tid=$topicId totalPages=$totalPages scanning=$totalPages..$lowestPage (headerStrong=$headerHasStrongNewer)")
+            for (pageNum in totalPages downTo lowestPage) {
+                val pageHtml = if (pageNum == 1) {
+                    html
+                } else {
+                    val pUrl = FourPdaParser.buildTopicPageUrl(topicId, pageNum)
+                    val pageRes = executeGet(pUrl, cookie = cookie)
+                    pageRes.onFailure { err ->
+                        AppLog.debug("4PDA", "Page $pageNum fetch failed: ${err.message}")
+                    }
+                    pageRes.getOrNull() ?: continue
+                }
+                val pageCands = FourPdaParser.parsePagePostsCandidates(
+                    pageHtml = pageHtml,
+                    topicId = topicId,
+                    patterns = keywords,
+                    preferredAbi = preferredAbi,
+                    preferredModder = preferredModder,
+                    installedVersion = record.installedVersion,
+                    requireModKeywords = requireModKw,
+                    deviceSdk = deviceSdk
+                )
+                AppLog.debug("4PDA", "${record.displayName}: page $pageNum -> ${pageCands.size} attachment candidates")
+                recentAll.addAll(pageCands)
+                val foundFreshStrong = pageCands.any { c ->
+                    c.score >= 50 && c.matchedPattern && c.version.isNotBlank() &&
+                        (record.installedVersion.isBlank() || VersionComparator.isNewer(c.version, record.installedVersion))
+                }
+                if (foundFreshStrong) {
+                    AppLog.debug("4PDA", "${record.displayName}: stopping tail scan early at page $pageNum (found strong newer)")
                     break
                 }
             }
-            hit
         } else {
-            parseFourPdaTopicHtml(html, "")
-        }
-        if (parsed.first == null && parsed.second == null) {
-            val hint = when {
-                cookie.isBlank() -> "Нет куки 4PDA (войди в Настройках)"
-                keywords.isNotEmpty() -> "Не найдено по: ${keywords.joinToString(" / ")}"
-                else -> "По ключу не найдено"
-            }
-            return FourPdaCheckResult(null, null, officialVersionHint, true, "4PDA: $hint")
+            recentAll.addAll(
+                FourPdaParser.parsePagePostsCandidates(
+                    pageHtml = html,
+                    topicId = "",
+                    patterns = keywords,
+                    preferredAbi = preferredAbi,
+                    preferredModder = preferredModder,
+                    installedVersion = record.installedVersion,
+                    requireModKeywords = requireModKw,
+                    deviceSdk = deviceSdk
+                )
+            )
         }
 
-        val foundVer = parsed.first
-        val dlUrl = parsed.second
+        val (topHeader, topRecent) = FourPdaParser.selectTopCandidates(headerAll, recentAll, maxHeader = 5, maxRecent = 5)
+        cachedFourPdaCandidates[record.id] = topHeader to topRecent
+
+        val eligible = (topHeader + topRecent)
+            .filter { (keywords.isEmpty() || it.matchedPattern) && it.score >= 0 }
+        val best = eligible.maxWithOrNull { a, b ->
+            val sc = a.score.compareTo(b.score)
+            if (sc != 0) return@maxWithOrNull sc
+            if (a.version.isNotBlank() && b.version.isNotBlank()) {
+                val vc = VersionComparator.compare(a.version, b.version)
+                if (vc != 0) return@maxWithOrNull vc
+            }
+            a.postId.compareTo(b.postId)
+        }
+
+        if (best == null) {
+            val hint = when {
+                cookie.isBlank() -> "Нет куки 4PDA (войди в Настройках)"
+                keywords.isNotEmpty() -> "Не найдено по: ${keywords.joinToString(" / ")} (выбери кандидата)"
+                topHeader.isNotEmpty() || topRecent.isNotEmpty() -> "Найдено ${topHeader.size + topRecent.size} кандидатов — выбери вручную"
+                else -> "Моды не найдены (проверено до $maxTailPages стр.)"
+            }
+            return FourPdaCheckResult(
+                foundVersion = null,
+                downloadUrl = null,
+                officialVersion = officialVersionHint,
+                requiresManual = true,
+                message = "4PDA: $hint",
+                headerCandidates = topHeader,
+                recentCandidates = topRecent
+            )
+        }
+
+        // Stage 3: If best candidate came from header `findpost`, resolve the real .apk/.zip link from that post
+        var foundVer = best.version.ifBlank { null }
+        var dlUrl = best.downloadUrl.ifBlank { null }
+        if (dlUrl == null && best.postUrl.isNotBlank() && cookie.isNotBlank()) {
+            AppLog.debug("4PDA", "${record.displayName}: resolving findpost ${best.postUrl}")
+            executeGet(best.postUrl, cookie = cookie).onSuccess { postHtml ->
+                val (pVer, pDl) = FourPdaParser.extractBestAttachmentFromPostHtml(
+                    html = postHtml,
+                    targetPostId = best.postId,
+                    patterns = keywords,
+                    preferredAbi = preferredAbi,
+                    deviceSdk = deviceSdk
+                )
+                if (pDl != null) dlUrl = pDl
+                if (foundVer == null && pVer != null) foundVer = pVer
+            }.onFailure { err ->
+                AppLog.debug("4PDA", "${record.displayName}: findpost resolve failed: ${err.message}")
+            }
+        }
+
         val isAutoReady = foundVer != null &&
             dlUrl != null &&
             cookie.isNotBlank() &&
+            best.score >= 45 &&
             (officialVersionHint == null || VersionComparator.isSameVersion(foundVer, officialVersionHint))
-        val kwTag = if (matchedKeyword.isNotBlank() && keywords.size > 1 && matchedKeyword != keywords.first()) {
-            " [$matchedKeyword]"
-        } else ""
-
+        val authorTag = if (best.author.isNotBlank()) " [${best.author}]" else ""
+        val originTag = when (best.origin) {
+            CandidateOrigin.HEADER_MOD -> "шапка/моды"
+            CandidateOrigin.RECENT_POST -> "пост"
+            else -> "шапка"
+        }
         val msg = when {
             foundVer != null && record.installedVersion.isNotBlank() &&
                 VersionComparator.isNewer(foundVer, record.installedVersion) ->
-                "4PDA$kwTag: найдена $foundVer (уст. ${record.installedVersion})"
-            foundVer != null -> "4PDA$kwTag: найдена $foundVer"
-            else -> "4PDA$kwTag: есть ссылка, но версия не распознана"
+                "4PDA ($originTag$authorTag): $foundVer (уст. ${record.installedVersion})"
+            foundVer != null -> "4PDA ($originTag$authorTag): $foundVer"
+            dlUrl != null -> "4PDA ($originTag$authorTag): есть файл"
+            else -> "4PDA ($originTag$authorTag): пост найден, выбери/открой вручную"
         }
         return FourPdaCheckResult(
             foundVersion = foundVer,
             downloadUrl = dlUrl,
             officialVersion = officialVersionHint,
             requiresManual = !isAutoReady,
-            message = msg
+            message = msg,
+            matchedAuthor = best.author,
+            postUrl = best.postUrl.ifBlank { null },
+            headerCandidates = topHeader,
+            recentCandidates = topRecent
         )
     }
 
@@ -513,21 +807,22 @@ object SourceClients {
      * Searches around [keyword] (regex with literal fallback) for a version string and attachment URL.
      */
     fun parseFourPdaTopicHtml(html: String, keyword: String): Pair<String?, String?> {
+        val cleanHtml = html.replace(NON_CONTENT_REGEX, " ")
         val afterRegion: String
         val aroundRegion: String
         if (keyword.isNotBlank()) {
-            val idx = RuleEngine.findPatternIndex(html, keyword)
+            val idx = RuleEngine.findPatternIndex(cleanHtml, keyword)
             if (idx >= 0) {
-                val end = (idx + 3500).coerceAtMost(html.length)
+                val end = (idx + 3500).coerceAtMost(cleanHtml.length)
                 val start = (idx - 600).coerceAtLeast(0)
-                afterRegion = html.substring(idx, end)
-                aroundRegion = html.substring(start, end)
+                afterRegion = cleanHtml.substring(idx, end)
+                aroundRegion = cleanHtml.substring(start, end)
             } else {
                 afterRegion = ""
                 aroundRegion = ""
             }
         } else {
-            afterRegion = html.take(40000)
+            afterRegion = cleanHtml.take(40000)
             aroundRegion = afterRegion
         }
         if (aroundRegion.isBlank()) return null to null
@@ -618,14 +913,17 @@ object SourceClients {
         if (githubToken.isNotBlank() && url.contains("api.github.com", ignoreCase = true)) {
             reqBuilder.header("Authorization", "Bearer $githubToken")
         }
-        http.newCall(reqBuilder.build()).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                throw IllegalStateException("Ошибка скачивания HTTP ${resp.code}")
-            }
-            val body = resp.body ?: throw IllegalStateException("Пустое тело ответа")
-            dest.parentFile?.mkdirs()
-            dest.outputStream().use { out ->
-                body.byteStream().copyTo(out)
+        executeWithRouting(url, forCheck = false) { client, viaProxy ->
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    AppLog.warn("Download", "HTTP ${resp.code} proxy=$viaProxy url=$url")
+                    throw IllegalStateException("Ошибка скачивания HTTP ${resp.code}")
+                }
+                val body = resp.body ?: throw IllegalStateException("Пустое тело ответа")
+                dest.parentFile?.mkdirs()
+                dest.outputStream().use { out ->
+                    body.byteStream().copyTo(out)
+                }
             }
         }
         if (dest.length() < 1024L) {
@@ -636,6 +934,7 @@ object SourceClients {
         AppLog.log("Download", "OK ${dest.name} (${dest.length() / 1024} KB)")
         dest
     }.onFailure {
+        AppLog.error("Download", "FAIL url=$url", it)
         runCatching { dest.delete() }
     }
 
@@ -654,18 +953,24 @@ object SourceClients {
         if (cookie.isNotBlank() && url.contains("4pda.to", ignoreCase = true)) {
             reqBuilder.header("Cookie", cookie)
         }
-        checkHttp.newCall(reqBuilder.build()).execute().use { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-            val bytes = resp.body?.bytes() ?: return@use ""
-            val isFourPda = url.contains("4pda.to", ignoreCase = true)
-            val contentType = resp.header("Content-Type").orEmpty()
-            val charset = when {
-                charsetOverride.isNotBlank() ->
-                    runCatching { Charset.forName(charsetOverride) }.getOrDefault(Charsets.UTF_8)
-                isFourPda || contentType.contains("1251", ignoreCase = true) -> WINDOWS_1251
-                else -> Charsets.UTF_8
+        executeWithRouting(url, forCheck = true) { client, viaProxy ->
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    AppLog.debug("HTTP", "GET ${resp.code} proxy=$viaProxy url=$url")
+                    throw IllegalStateException("HTTP ${resp.code}")
+                }
+                val bytes = resp.body?.bytes() ?: return@use ""
+                val isFourPda = url.contains("4pda.to", ignoreCase = true)
+                val contentType = resp.header("Content-Type").orEmpty()
+                val charset = when {
+                    charsetOverride.isNotBlank() ->
+                        runCatching { Charset.forName(charsetOverride) }.getOrDefault(Charsets.UTF_8)
+                    isFourPda || contentType.contains("1251", ignoreCase = true) -> WINDOWS_1251
+                    else -> Charsets.UTF_8
+                }
+                AppLog.debug("HTTP", "GET ${resp.code} ${bytes.size}B proxy=$viaProxy url=$url")
+                String(bytes, charset)
             }
-            String(bytes, charset)
         }
     }
 }

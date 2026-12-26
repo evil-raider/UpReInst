@@ -290,8 +290,8 @@ object PresetSeedData {
             ),
             AppRecord(
                 id = "seed:digiclock",
-                displayName = "Digi Clock Widget",
-                packageOrModuleId = "sk.michalec.SimpleDigiClockWidget",
+                displayName = "Виджет DIGI Clock Plus",
+                packageOrModuleId = "sk.michalec.DigiClockWidgetPro",
                 entryType = EntryType.APP,
                 sourceType = SourceType.FOUR_PDA,
                 updatePolicy = UpdatePolicy.MANUAL,
@@ -330,8 +330,8 @@ object PresetSeedData {
             ),
             AppRecord(
                 id = "seed:pingtools",
-                displayName = "PingTools",
-                packageOrModuleId = "ua.com.streamsoft.pingtools",
+                displayName = "PingTools Pro",
+                packageOrModuleId = "ua.com.streamsoft.pingtoolspro",
                 entryType = EntryType.APP,
                 sourceType = SourceType.FOUR_PDA,
                 updatePolicy = UpdatePolicy.MANUAL,
@@ -361,7 +361,7 @@ object PresetSeedData {
             AppRecord(
                 id = "seed:wifianalyzer",
                 displayName = "WiFi Analyzer",
-                packageOrModuleId = "com.vrem.wifianalyzer",
+                packageOrModuleId = "abdelrahman.wifianalyzerpro",
                 entryType = EntryType.APP,
                 sourceType = SourceType.FOUR_PDA,
                 updatePolicy = UpdatePolicy.MANUAL,

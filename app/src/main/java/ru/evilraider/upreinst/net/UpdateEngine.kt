@@ -10,12 +10,15 @@ import ru.evilraider.upreinst.data.SourceType
 import ru.evilraider.upreinst.data.UpdatePolicy
 import ru.evilraider.upreinst.root.RootShell
 import ru.evilraider.upreinst.sync.DeviceSyncManager
+import ru.evilraider.upreinst.util.ApkInspector
 import ru.evilraider.upreinst.util.AppLog
 import ru.evilraider.upreinst.util.VersionComparator
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicInteger
+
+class AltModDeferredException(message: String) : IllegalStateException(message)
 
 data class AutoUpdateCycleResult(
     val checked: Int,
@@ -27,7 +30,8 @@ data class FullCycleResult(
     val record: AppRecord,
     val success: Boolean,
     val installed: Boolean,
-    val message: String
+    val message: String,
+    val fourPdaCandidates: List<FourPdaCandidate> = emptyList()
 )
 
 class UpdateEngine(
@@ -171,14 +175,16 @@ class UpdateEngine(
                                 (dlUrl.isNotBlank() || info.appId > 0L),
                             needsManualReview = when {
                                 isNewer && record.updatePolicy == UpdatePolicy.MANUAL -> true
+                                isNewer && record.updatePolicy == UpdatePolicy.AUTO && (dlUrl.isNotBlank() || info.appId > 0L) -> false
                                 !isNewer || record.updatePolicy == UpdatePolicy.STORE_AUTO -> false
                                 else -> updated.needsManualReview
                             },
                             manualReason = when {
                                 isNewer && record.updatePolicy == UpdatePolicy.MANUAL ->
                                     "RuStore: $ver (уст. ${record.installedVersion})"
-                                isNewer && record.updatePolicy == UpdatePolicy.AUTO && dlUrl.isBlank() ->
+                                isNewer && record.updatePolicy == UpdatePolicy.AUTO && dlUrl.isBlank() && info.appId <= 0L ->
                                     "RuStore: $ver (ссылка получится при установке)"
+                                isNewer && record.updatePolicy == UpdatePolicy.AUTO && (dlUrl.isNotBlank() || info.appId > 0L) -> ""
                                 !isNewer || record.updatePolicy == UpdatePolicy.STORE_AUTO -> ""
                                 else -> updated.manualReason
                             },
@@ -192,20 +198,30 @@ class UpdateEngine(
             }
 
             SourceType.FOUR_PDA -> {
-                val res = SourceClients.checkFourPda(record, settings.fourPdaCookie)
+                val res = SourceClients.checkFourPda(
+                    record = record,
+                    cookie = settings.fourPdaCookie,
+                    preferredAbi = settings.preferredAbi
+                )
                 val foundVer = res.foundVersion.orEmpty()
                 val isNewer = foundVer.isNotBlank() && (
                     record.installState != InstallState.INSTALLED ||
                         record.installedVersion.isBlank() ||
                         VersionComparator.isNewer(foundVer, record.installedVersion)
                     )
+                val isAutoReady = !res.requiresManual && isNewer && !res.downloadUrl.isNullOrBlank() &&
+                    record.updatePolicy == UpdatePolicy.AUTO
                 updated = updated.copy(
                     latestVersion = foundVer.ifBlank { updated.latestVersion },
                     latestAssetUrl = res.downloadUrl.orEmpty(),
-                    hasAutoUpdateReady = !res.requiresManual && isNewer && !res.downloadUrl.isNullOrBlank() &&
-                        record.updatePolicy == UpdatePolicy.AUTO,
-                    needsManualReview = res.requiresManual || (isNewer && record.updatePolicy == UpdatePolicy.MANUAL),
-                    manualReason = if (res.requiresManual || isNewer) res.message else "",
+                    latestPostUrl = res.postUrl.orEmpty().ifBlank { updated.latestPostUrl },
+                    hasAutoUpdateReady = isAutoReady,
+                    needsManualReview = if (isAutoReady) false else (res.requiresManual || (isNewer && record.updatePolicy == UpdatePolicy.MANUAL)),
+                    manualReason = when {
+                        isAutoReady -> ""
+                        res.requiresManual || isNewer -> res.message
+                        else -> ""
+                    },
                     lastError = ""
                 )
             }
@@ -515,6 +531,10 @@ class UpdateEngine(
             (checked.latestVersion.isNotBlank() &&
                 VersionComparator.isNewer(checked.latestVersion, checked.installedVersion))
 
+        val cachedCands = if (checked.sourceType == SourceType.FOUR_PDA) {
+            SourceClients.cachedFourPdaCandidates[checked.id]?.let { it.first + it.second }.orEmpty()
+        } else emptyList()
+
         if (canAutoInstall && hasFile && needsInstall) {
             val res = installRecordViaRoot(checked)
             return if (res.isSuccess) {
@@ -527,8 +547,16 @@ class UpdateEngine(
                     message = if (ver.isNotBlank()) "Установлено: $ver" else "Установлено через Root"
                 )
             } else {
-                val err = res.exceptionOrNull()?.message ?: "Ошибка установки через Root"
-                FullCycleResult(db.getById(checked.id) ?: checked, success = false, installed = false, message = err)
+                val ex = res.exceptionOrNull()
+                val err = ex?.message ?: "Ошибка установки через Root"
+                val isDeferred = ex is AltModDeferredException
+                FullCycleResult(
+                    record = db.getById(checked.id) ?: checked,
+                    success = isDeferred,
+                    installed = false,
+                    message = err,
+                    fourPdaCandidates = cachedCands
+                )
             }
         }
 
@@ -541,7 +569,7 @@ class UpdateEngine(
                 else ->
                     "Обновления не найдены (источник требует ручной проверки)"
             }
-            return FullCycleResult(checked, success = true, installed = false, message = msg)
+            return FullCycleResult(checked, success = true, installed = false, message = msg, fourPdaCandidates = cachedCands)
         }
 
         if (checked.upstreamUpdateAvailable && checked.latestUpstreamVersion.isNotBlank()) {
@@ -554,25 +582,33 @@ class UpdateEngine(
         }
 
         val ver = checked.installedVersion.ifBlank { checked.latestVersion }.ifBlank { "актуальная" }
-        return FullCycleResult(checked, success = true, installed = false, message = "Уже актуально ($ver)")
+        return FullCycleResult(checked, success = true, installed = false, message = "Уже актуально ($ver)", fourPdaCandidates = cachedCands)
     }
 
     /**
      * Downloads and silently installs an APK, split-APK bundle, or KernelSU module via Root ONLY.
-     * No fallback to standard installer intents!
+     * Verifies packageName and signing certificate SHA-256 on APKs: when a different modder's
+     * signature is detected, defers installation for one cycle before allowing CorePatch replacement.
      */
-    fun installRecordViaRoot(record: AppRecord): Result<AppRecord> {
+    fun installRecordViaRoot(
+        record: AppRecord,
+        allowSignatureMismatch: Boolean = false,
+        overrideDownloadUrl: String = "",
+        overrideVersion: String = "",
+        overrideAuthor: String = ""
+    ): Result<AppRecord> {
         RootShell.requireRoot().getOrElse { err ->
             val failed = record.copy(lastError = err.message.orEmpty())
             db.upsert(failed)
             return Result.failure(err)
         }
 
-        var current = if (record.latestAssetUrl.isBlank() && record.sourceType != SourceType.RUSTORE) {
+        var current = if (overrideDownloadUrl.isBlank() && record.latestAssetUrl.isBlank() && record.sourceType != SourceType.RUSTORE) {
             checkRecord(record)
         } else record
 
-        var downloadUrl = current.latestAssetUrl
+        var downloadUrl = overrideDownloadUrl
+            .ifBlank { current.latestAssetUrl }
             .ifBlank { if (current.sourceType == SourceType.DIRECT_APK) current.effectiveOpenUrl() else "" }
 
         // Resolve RuStore direct download link on demand (handles both single APK and split-APK ZIP)
@@ -601,6 +637,7 @@ class UpdateEngine(
             return Result.failure(err)
         }
 
+        val targetVer = overrideVersion.ifBlank { current.latestVersion }
         val isKsuMod = current.entryType == EntryType.KERNELSU_MODULE
         val ext = when {
             isKsuMod -> "zip"
@@ -620,6 +657,59 @@ class UpdateEngine(
             return Result.failure(err)
         }
 
+        var inspectedCert = ""
+        if (!isKsuMod) {
+            val meta = ApkInspector.inspectApkOrArchive(context.packageManager, destFile)
+            if (meta != null) {
+                inspectedCert = meta.certSha256
+                if (current.packageOrModuleId.isNotBlank() &&
+                    meta.packageName.isNotBlank() &&
+                    !meta.packageName.equals(current.packageOrModuleId, ignoreCase = true)
+                ) {
+                    runCatching { destFile.delete() }
+                    val err = IllegalStateException("Скачан другой пакет: ${meta.packageName} (ожидался ${current.packageOrModuleId})")
+                    db.upsert(current.copy(lastError = err.message.orEmpty()))
+                    return Result.failure(err)
+                }
+
+                val installedCert = current.installedCertSha256.ifBlank {
+                    ApkInspector.getInstalledCertSha256(context.packageManager, current.packageOrModuleId)
+                }
+                if (!allowSignatureMismatch &&
+                    current.installState == InstallState.INSTALLED &&
+                    installedCert.isNotBlank() &&
+                    inspectedCert.isNotBlank() &&
+                    !inspectedCert.equals(installedCert, ignoreCase = true)
+                ) {
+                    val alreadyDeferred = current.pendingAltModDetectedAtMs > 0L &&
+                        ((targetVer.isNotBlank() && current.pendingAltModVersion == targetVer) ||
+                            current.pendingAltModUrl == downloadUrl)
+                    if (!alreadyDeferred) {
+                        val authorLabel = overrideAuthor.ifBlank { "другой мододел" }
+                        val reason = "Другой мододел ($authorLabel, ${targetVer.ifBlank { "?" }}) — подпись отличается, отложено до след. цикла"
+                        AppLog.warn("SigCheck", "${current.displayName}: $reason")
+                        db.upsert(
+                            current.copy(
+                                installedCertSha256 = installedCert,
+                                pendingAltModVersion = targetVer,
+                                pendingAltModUrl = downloadUrl,
+                                pendingAltModAuthor = overrideAuthor,
+                                pendingAltModDetectedAtMs = System.currentTimeMillis(),
+                                hasAutoUpdateReady = false,
+                                needsManualReview = true,
+                                manualReason = reason,
+                                lastError = ""
+                            )
+                        )
+                        runCatching { destFile.delete() }
+                        return Result.failure(AltModDeferredException(reason))
+                    } else {
+                        AppLog.warn("SigCheck", "${current.displayName}: alt-mod $targetVer already deferred — proceeding with CorePatch signature replacement")
+                    }
+                }
+            }
+        }
+
         val installRes: Result<Unit> = if (isKsuMod) {
             RootShell.installKernelSuModule(destFile).map { }
         } else {
@@ -629,7 +719,13 @@ class UpdateEngine(
 
         return installRes.map {
             val ok = current.copy(
-                installedVersion = current.latestVersion.ifBlank { current.installedVersion },
+                installedVersion = targetVer.ifBlank { current.installedVersion },
+                installedCertSha256 = inspectedCert.ifBlank { current.installedCertSha256 },
+                preferredModder = overrideAuthor.ifBlank { current.preferredModder },
+                pendingAltModVersion = "",
+                pendingAltModUrl = "",
+                pendingAltModAuthor = "",
+                pendingAltModDetectedAtMs = 0L,
                 installState = InstallState.INSTALLED,
                 hasAutoUpdateReady = false,
                 lastError = "",
@@ -671,7 +767,12 @@ class UpdateEngine(
                 if (res.isSuccess) {
                     installed++
                 } else {
-                    failed.add(checked.displayName to (res.exceptionOrNull()?.message ?: "Ошибка установки"))
+                    val ex = res.exceptionOrNull()
+                    if (ex is AltModDeferredException) {
+                        AppLog.log("AutoUpdate", "Deferred alt-mod for ${checked.displayName}: ${ex.message}")
+                    } else {
+                        failed.add(checked.displayName to (ex?.message ?: "Ошибка установки"))
+                    }
                 }
             }
         }

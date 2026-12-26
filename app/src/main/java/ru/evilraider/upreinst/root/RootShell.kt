@@ -381,11 +381,18 @@ object RootShell {
         val dstShm = File(tmpDir, "localappstate.db-shm")
         val uid = android.os.Process.myUid()
         try {
-            val copyCmd = """
-                if [ ! -f $srcDb ]; then echo "missing" >&2; exit 2; fi
-                cp $srcDb ${quote(dstDb.absolutePath)} && chown $uid:$uid ${quote(dstDb.absolutePath)} && chmod 600 ${quote(dstDb.absolutePath)}
-                [ -f ${srcDb}-wal ] && cp ${srcDb}-wal ${quote(dstWal.absolutePath)} && chown $uid:$uid ${quote(dstWal.absolutePath)} && chmod 600 ${quote(dstWal.absolutePath)} || true
-                [ -f ${srcDb}-shm ] && cp ${srcDb}-shm ${quote(dstShm.absolutePath)} && chown $uid:$uid ${quote(dstShm.absolutePath)} && chmod 600 ${quote(dstShm.absolutePath)} || true
+        val copyCmd = """
+                SRC="$srcDb"
+                if [ ! -f "${'$'}SRC" ] && [ -f "/data/user/0/com.android.vending/databases/localappstate.db" ]; then
+                  SRC="/data/user/0/com.android.vending/databases/localappstate.db"
+                fi
+                if [ ! -f "${'$'}SRC" ]; then
+                  echo "missing (dir: $(ls /data/data/com.android.vending/databases 2>&1 | tr '\n' ' '))" >&2
+                  exit 2
+                fi
+                cp "${'$'}SRC" ${quote(dstDb.absolutePath)} && chown $uid:$uid ${quote(dstDb.absolutePath)} && chmod 600 ${quote(dstDb.absolutePath)}
+                [ -f "${'$'}SRC-wal" ] && cp "${'$'}SRC-wal" ${quote(dstWal.absolutePath)} && chown $uid:$uid ${quote(dstWal.absolutePath)} && chmod 600 ${quote(dstWal.absolutePath)} || true
+                [ -f "${'$'}SRC-shm" ] && cp "${'$'}SRC-shm" ${quote(dstShm.absolutePath)} && chown $uid:$uid ${quote(dstShm.absolutePath)} && chmod 600 ${quote(dstShm.absolutePath)} || true
                 exit 0
             """.trimIndent()
             val res = exec(copyCmd, timeoutSec = 20)

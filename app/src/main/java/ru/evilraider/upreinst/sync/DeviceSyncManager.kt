@@ -12,6 +12,7 @@ import ru.evilraider.upreinst.data.InstallState
 import ru.evilraider.upreinst.data.SourceType
 import ru.evilraider.upreinst.data.UpdatePolicy
 import ru.evilraider.upreinst.root.RootShell
+import ru.evilraider.upreinst.util.ApkInspector
 import ru.evilraider.upreinst.util.AppLog
 
 data class SyncSummary(
@@ -68,6 +69,7 @@ class DeviceSyncManager(
             val verName = pkgInfo.versionName.orEmpty()
             val verCode = getVersionCode(pkgInfo)
             val pkgLastUpdateMs = pkgInfo.lastUpdateTime
+            val certSha = ApkInspector.getInstalledCertSha256(pm, pkg)
             val detectedSource = detectInstallerSource(pm, pkg)
             val playAutoOff = playAutoUpdateOffMap[pkg]
             val directMatch = existingByPkg[pkg] ?: existingByPkgLower[pkg.lowercase()]
@@ -109,6 +111,15 @@ class DeviceSyncManager(
                 } else {
                     existing.playAutoUpdateDisabled
                 }
+                val nextPolicy = if (resolvedUnknown &&
+                    upgradedSource == SourceType.GOOGLE_PLAY &&
+                    existing.updatePolicy == UpdatePolicy.MANUAL &&
+                    nextPlayAutoOff == false
+                ) {
+                    UpdatePolicy.STORE_AUTO
+                } else {
+                    existing.updatePolicy
+                }
                 val changed = existing.packageOrModuleId != pkg ||
                     existing.installedVersion != verName ||
                     existing.installedVersionCode != verCode ||
@@ -116,7 +127,9 @@ class DeviceSyncManager(
                     existing.installState != InstallState.INSTALLED ||
                     existing.sourceType != upgradedSource ||
                     existing.sourceUrl != upgradedUrl ||
-                    existing.playAutoUpdateDisabled != nextPlayAutoOff
+                    existing.updatePolicy != nextPolicy ||
+                    existing.playAutoUpdateDisabled != nextPlayAutoOff ||
+                    (certSha.isNotBlank() && existing.installedCertSha256 != certSha)
 
                 if (changed) {
                     val rec = existing.copy(
@@ -125,9 +138,11 @@ class DeviceSyncManager(
                         installedVersion = verName,
                         installedVersionCode = verCode,
                         installedUpdatedAtEpochMs = pkgLastUpdateMs,
+                        installedCertSha256 = certSha.ifBlank { existing.installedCertSha256 },
                         installState = InstallState.INSTALLED,
                         sourceType = upgradedSource,
                         sourceUrl = upgradedUrl,
+                        updatePolicy = nextPolicy,
                         playAutoUpdateDisabled = nextPlayAutoOff,
                         hasAutoUpdateReady = if (existing.latestVersion.isNotBlank() &&
                             ru.evilraider.upreinst.util.VersionComparator.isNewer(existing.latestVersion, verName)
@@ -159,6 +174,7 @@ class DeviceSyncManager(
                     installedVersion = verName,
                     installedVersionCode = verCode,
                     installedUpdatedAtEpochMs = pkgLastUpdateMs,
+                    installedCertSha256 = certSha,
                     installState = InstallState.INSTALLED,
                     playAutoUpdateDisabled = finalSource == SourceType.GOOGLE_PLAY && (playAutoOff == true),
                     needsManualReview = isModDefault,
@@ -285,6 +301,7 @@ class DeviceSyncManager(
         val verName = info.versionName.orEmpty()
         val verCode = getVersionCode(info)
         val lastUpdateMs = info.lastUpdateTime
+        val certSha = ApkInspector.getInstalledCertSha256(pm, pkg)
         val detected = detectInstallerSource(pm, pkg)
         val existing = db.getByPackageOrModuleId(pkg)
 
@@ -301,6 +318,7 @@ class DeviceSyncManager(
                     installedVersion = verName,
                     installedVersionCode = verCode,
                     installedUpdatedAtEpochMs = lastUpdateMs,
+                    installedCertSha256 = certSha.ifBlank { existing.installedCertSha256 },
                     installState = InstallState.INSTALLED,
                     sourceType = newSource,
                     sourceUrl = newUrl,
@@ -328,6 +346,7 @@ class DeviceSyncManager(
                     installedVersion = verName,
                     installedVersionCode = verCode,
                     installedUpdatedAtEpochMs = lastUpdateMs,
+                    installedCertSha256 = certSha,
                     installState = InstallState.INSTALLED,
                     needsManualReview = isModDefault,
                     manualReason = if (isModDefault) "Мод (4PDA) — укажи тему" else "",
@@ -387,6 +406,7 @@ class DeviceSyncManager(
                 val verName = info.versionName.orEmpty()
                 val verCode = getVersionCode(info)
                 val lastUpdateMs = info.lastUpdateTime
+                val certSha = ApkInspector.getInstalledCertSha256(pm, targetId)
                 val detected = detectInstallerSource(pm, targetId)
                 val upgradedSource = if (record.sourceType == SourceType.UNKNOWN &&
                     detected != SourceType.UNKNOWN
@@ -407,6 +427,7 @@ class DeviceSyncManager(
                     installedVersion = verName,
                     installedVersionCode = verCode,
                     installedUpdatedAtEpochMs = lastUpdateMs,
+                    installedCertSha256 = certSha.ifBlank { record.installedCertSha256 },
                     installState = InstallState.INSTALLED,
                     sourceType = upgradedSource,
                     sourceUrl = upgradedUrl,
