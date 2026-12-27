@@ -31,11 +31,12 @@ class AppsAdapter(
     private val onRowClick: (AppRecord) -> Unit,
     private val onStatusClick: (AppRecord) -> Unit,
     private val onOpenClick: (AppRecord) -> Unit,
+    private val onModeLongClick: (AppRecord) -> Unit,
     private val onQuickRunClick: (AppRecord) -> Unit
 ) : ListAdapter<AppRecord, AppsAdapter.VH>(DIFF) {
 
     private val iconCache = LruCache<String, Drawable>(160)
-    private val missingIcons = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+    private val missingIcons = java.util.concurrent.ConcurrentHashMap<String, Pair<ru.evilraider.upreinst.data.InstallState, Long>>()
     private val iconExecutor = Executors.newFixedThreadPool(2)
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -132,11 +133,13 @@ class AppsAdapter(
             } else {
                 b.appIcon.setImageResource(R.drawable.ic_module)
                 b.appIcon.imageTintList = ColorStateList.valueOf(defaultTint)
-                if (rec.entryType != EntryType.KERNELSU_MODULE && iconKey.isNotBlank() && iconKey !in missingIcons) {
+                val iconState = rec.installState to rec.installedUpdatedAtEpochMs
+                if (rec.entryType != EntryType.KERNELSU_MODULE && iconKey.isNotBlank() && missingIcons[iconKey] != iconState) {
                     runCatching {
                         iconExecutor.execute {
                             val loaded = runCatching { pm.getApplicationIcon(iconKey) }.getOrNull()
                             if (loaded != null) {
+                                missingIcons.remove(iconKey)
                                 iconCache.put(iconKey, loaded)
                                 b.appIcon.post {
                                     if (b.appIcon.tag == iconKey) {
@@ -145,7 +148,7 @@ class AppsAdapter(
                                     }
                                 }
                             } else {
-                                missingIcons.add(iconKey)
+                                missingIcons[iconKey] = iconState
                             }
                         }
                     }
@@ -249,6 +252,11 @@ class AppsAdapter(
             b.root.setOnClickListener { onRowClick(rec) }
             b.btnAction.setOnClickListener { onStatusClick(rec) }
             b.btnModeSource.setOnClickListener { onOpenClick(rec) }
+            b.btnModeSource.setOnLongClickListener { v ->
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                onModeLongClick(rec)
+                true
+            }
             b.btnQuickRun.setOnClickListener { onQuickRunClick(rec) }
         }
     }

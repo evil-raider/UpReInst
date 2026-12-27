@@ -955,4 +955,113 @@ class UpReInstUnitTest {
             tmpDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun auditFixesBatch2Work() {
+        // #1: Long downtime (elapsed >= 24h) targets next night startHour:startMinute, never daytime +1h
+        val utc = java.time.ZoneId.of("UTC")
+        val day0_0300 = java.time.ZonedDateTime.of(2026, 12, 27, 3, 0, 0, 0, utc).toInstant().toEpochMilli()
+        val day1_1400 = java.time.ZonedDateTime.of(2026, 12, 28, 14, 0, 0, 0, utc).toInstant().toEpochMilli()
+        val retryAfterDowntime = ru.evilraider.upreinst.work.WorkScheduler.evaluateRetryDecision(
+            nowMs = day1_1400,
+            graceStartedAtMs = day0_0300,
+            deferCount = 0,
+            startHour = 3,
+            startMinute = 0,
+            offsetMinutes = 0,
+            zoneId = utc
+        )
+        assertTrue(retryAfterDowntime is ru.evilraider.upreinst.work.RetryDecision.DeferDay)
+        // Next 03:00 from 14:00 is 13 hours later (03:00 next night)
+        assertEquals(13L * 3_600_000L, (retryAfterDowntime as ru.evilraider.upreinst.work.RetryDecision.DeferDay).delayMs)
+
+        // #14: urlHostMatches handles unescaped spaces/brackets/Cyrillic in 4PDA URLs
+        assertTrue(
+            SourceClients.urlHostMatches(
+                "https://4pda.to/forum/dl/post/123/Мод [arm64] v1.0.apk",
+                "4pda.to"
+            )
+        )
+        assertTrue(SourceClients.urlHostMatches("https://T.ME/BlackViperMod/10", "t.me"))
+        assertFalse(SourceClients.urlHostMatches("https://evil.example/4pda.to/foo", "4pda.to"))
+
+        // #15: decodeFileName preserves Cyrillic alongside %20
+        assertEquals(
+            "Мод v1.0 arm64.apk",
+            ru.evilraider.upreinst.net.FourPdaParser.decodeFileName("Мод%20v1.0%20arm64.apk")
+        )
+
+        // #8: Multi-ABI post body does not give arm64 bonus to an armeabi-v7a attachment
+        val arm64Score = ru.evilraider.upreinst.net.FourPdaParser.scoreCandidate(
+            origin = ru.evilraider.upreinst.net.CandidateOrigin.RECENT_POST,
+            text = "Доступны версии arm64-v8a и armeabi-v7a",
+            fileName = "App_1.0_arm64-v8a.apk",
+            author = "modder",
+            version = "1.0",
+            patterns = emptyList(),
+            preferredAbi = "arm64-v8a",
+            preferredModder = "",
+            installedVersion = "0.9",
+            requireModKeywords = false
+        ).first
+        val arm32Score = ru.evilraider.upreinst.net.FourPdaParser.scoreCandidate(
+            origin = ru.evilraider.upreinst.net.CandidateOrigin.RECENT_POST,
+            text = "Доступны версии arm64-v8a и armeabi-v7a",
+            fileName = "App_1.0_armeabi-v7a.apk",
+            author = "modder",
+            version = "1.0",
+            patterns = emptyList(),
+            preferredAbi = "arm64-v8a",
+            preferredModder = "",
+            installedVersion = "0.9",
+            requireModKeywords = false
+        ).first
+        assertTrue("arm64 attachment ($arm64Score) must outscore arm32 ($arm32Score)", arm64Score > arm32Score + 50)
+
+        // #16: TelegramChannelParser handle extraction edge cases
+        assertEquals("BlackViperMod", ru.evilraider.upreinst.net.TelegramChannelParser.extractChannelHandle("https://T.ME/s/BlackViperMod#top"))
+        assertEquals("TestChannel", ru.evilraider.upreinst.net.TelegramChannelParser.extractChannelHandle("https://telegram.me/TestChannel?q=abc"))
+        assertEquals(null, ru.evilraider.upreinst.net.TelegramChannelParser.extractChannelHandle("https://t.me/joinchat/AAAAAE"))
+
+        // #17: Strict 4PDA auth cookie validator
+        assertFalse(SourceClients.hasValidFourPdaAuthCookie("member_id=0; pass_hash=0"))
+        assertFalse(SourceClients.hasValidFourPdaAuthCookie("member_id=12345; pass_hash=deleted"))
+        assertFalse(SourceClients.hasValidFourPdaAuthCookie("session_id=abc"))
+        assertTrue(SourceClients.hasValidFourPdaAuthCookie("session_id=abc; member_id=12345; pass_hash=deadbeef"))
+
+        // #19: RulePackManager skips macOS __MACOSX/._*.json garbage entries
+        val baos = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(baos).use { zos ->
+            zos.putNextEntry(java.util.zip.ZipEntry("__MACOSX/._rules.json"))
+            zos.write(byteArrayOf(0x00, 0x05, 0x16, 0x07))
+            zos.closeEntry()
+            zos.putNextEntry(java.util.zip.ZipEntry("rule.json"))
+            zos.write(
+                ru.evilraider.upreinst.data.ParserRule(
+                    targetRecordId = "app:test.mac",
+                    sourceType = SourceType.GITHUB,
+                    sourceUrl = "https://github.com/a/b"
+                ).toJson().toString().toByteArray(Charsets.UTF_8)
+            )
+            zos.closeEntry()
+        }
+        val zipRules = ru.evilraider.upreinst.data.RulePackManager
+            .parseRulePackBytes(baos.toByteArray(), "rules.zip")
+            .getOrThrow()
+        assertEquals(1, zipRules.size)
+        assertEquals("app:test.mac", zipRules[0].targetRecordId)
+
+        // #28: parseRuStoreCatalogHtml skips early canonical <head> occurrence and finds later JSON appId
+        val padding = " ".repeat(2000)
+        val htmlWithHeadMeta = """
+            <html><head><link rel="canonical" href="https://www.rustore.ru/catalog/app/ru.sberbankmobile"></head>
+            <body>$padding
+            {"banner":{"appId":537791,"packageName":"ru.vk.store"}}
+            {"page":{"appId":987654,"packageName":"ru.sberbankmobile","versionName":"17.20.0"}}
+            </body></html>
+        """.trimIndent()
+        val parsedRs = SourceClients.parseRuStoreCatalogHtml(htmlWithHeadMeta, "ru.sberbankmobile")
+        assertEquals(987654L, parsedRs?.appId)
+        assertEquals("17.20.0", parsedRs?.versionName)
+    }
 }

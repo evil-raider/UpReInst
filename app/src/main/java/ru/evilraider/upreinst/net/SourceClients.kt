@@ -1,6 +1,7 @@
 package ru.evilraider.upreinst.net
 
 import android.os.Build
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -126,9 +127,32 @@ object SourceClients {
     }
 
     internal fun urlHostMatches(url: String, domain: String): Boolean {
-        val host = runCatching { java.net.URI(url.trim()).host }.getOrNull()?.lowercase() ?: return false
+        val trimmed = url.trim()
+        val host = trimmed.toHttpUrlOrNull()?.host?.lowercase()
+            ?: runCatching { java.net.URI(trimmed).host }.getOrNull()?.lowercase()
+            ?: return false
         val target = domain.lowercase()
         return host == target || host.endsWith(".$target")
+    }
+
+    internal fun hasValidFourPdaAuthCookie(cookie: String): Boolean {
+        if (cookie.isBlank()) return false
+        var memberId = 0L
+        var passHash = ""
+        for (part in cookie.split(';')) {
+            val eq = part.indexOf('=')
+            if (eq <= 0) continue
+            val k = part.substring(0, eq).trim().lowercase()
+            val v = part.substring(eq + 1).trim()
+            when (k) {
+                "member_id" -> memberId = v.toLongOrNull() ?: 0L
+                "pass_hash" -> passHash = v
+            }
+        }
+        return memberId > 0L &&
+            passHash.isNotBlank() &&
+            passHash != "0" &&
+            !passHash.equals("deleted", ignoreCase = true)
     }
 
     private fun isTelegramUrl(url: String): Boolean =
@@ -421,16 +445,24 @@ object SourceClients {
         delaysMs: LongArray = longArrayOf(800L, 2000L),
         block: () -> T
     ): T {
-        var lastErr: Throwable? = null
+        var lastErr: Exception? = null
         for (attempt in 1..maxAttempts) {
             try {
                 return block()
-            } catch (e: Throwable) {
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw e
+            } catch (e: Exception) {
                 lastErr = e
                 if (attempt < maxAttempts && isRetryableRuStoreError(e)) {
                     val waitMs = delaysMs.getOrElse(attempt - 1) { delaysMs.last() }
                     AppLog.debug(tag, "Attempt $attempt/$maxAttempts failed (${e.message}), retrying in ${waitMs}ms")
-                    runCatching { Thread.sleep(waitMs) }
+                    try {
+                        Thread.sleep(waitMs)
+                    } catch (ie: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw ie
+                    }
                 } else {
                     throw e
                 }
@@ -462,15 +494,36 @@ object SourceClients {
         if (ver.isBlank()) return null
         val appIdRegex = Regex("""\\?"appId\\?"\s*:\s*(\d+)""")
         val appId = if (packageName.isNotBlank()) {
-            val pkgIdx = html.indexOf(packageName, ignoreCase = true)
-            if (pkgIdx >= 0) {
+            var bestId = 0L
+            var bestDist = Int.MAX_VALUE
+            var searchFrom = 0
+            while (searchFrom < html.length) {
+                val pkgIdx = html.indexOf(packageName, searchFrom, ignoreCase = true)
+                if (pkgIdx < 0) break
                 val start = (pkgIdx - 600).coerceAtLeast(0)
                 val end = (pkgIdx + 600).coerceAtMost(html.length)
                 val localPkgIdx = pkgIdx - start
-                appIdRegex.findAll(html.substring(start, end))
+                val candidate = appIdRegex.findAll(html.substring(start, end))
                     .minByOrNull { kotlin.math.abs(it.range.first - localPkgIdx) }
-                    ?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
-            } else 0L
+                if (candidate != null) {
+                    val idVal = candidate.groupValues[1].toLongOrNull() ?: 0L
+                    val dist = kotlin.math.abs(candidate.range.first - localPkgIdx)
+                    if (idVal > 0L && dist < bestDist) {
+                        bestDist = dist
+                        bestId = idVal
+                    }
+                }
+                searchFrom = pkgIdx + packageName.length
+            }
+            if (bestId > 0L) {
+                bestId
+            } else {
+                // Fallback skipping known RuStore banner appId (537791) unless querying RuStore itself
+                appIdRegex.findAll(html)
+                    .mapNotNull { it.groupValues[1].toLongOrNull() }
+                    .firstOrNull { it > 0L && (packageName.equals("ru.vk.store", true) || it != 537791L) }
+                    ?: 0L
+            }
         } else {
             appIdRegex.find(html)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
         }
@@ -974,14 +1027,25 @@ object SourceClients {
             }
             val match = TelegramChannelParser.findBestPost(html, channel, terms)
             if (match != null) {
-                if (bestOverall == null) {
-                    bestOverall = match
-                } else if (match.version.isNotBlank() && bestOverall.version.isNotBlank()) {
-                    val vc = VersionComparator.compare(match.version, bestOverall.version)
-                    if (vc > 0 || (vc == 0 && match.postId > bestOverall.postId)) bestOverall = match
-                } else if (match.postId > bestOverall.postId) {
-                    bestOverall = match
+                val cur = bestOverall
+                val shouldReplace = if (cur == null) {
+                    true
+                } else {
+                    val matchStrong = match.score >= 0.85
+                    val curStrong = cur.score >= 0.85
+                    val matchHasVer = match.version.isNotBlank()
+                    val curHasVer = cur.version.isNotBlank()
+                    when {
+                        matchStrong != curStrong -> matchStrong
+                        matchHasVer != curHasVer -> matchHasVer
+                        matchHasVer && curHasVer -> {
+                            val vc = VersionComparator.compare(match.version, cur.version)
+                            vc > 0 || (vc == 0 && (match.score > cur.score || (match.score == cur.score && match.postId > cur.postId)))
+                        }
+                        else -> match.score > cur.score || (match.score == cur.score && match.postId > cur.postId)
+                    }
                 }
+                if (shouldReplace) bestOverall = match
             }
         }
 

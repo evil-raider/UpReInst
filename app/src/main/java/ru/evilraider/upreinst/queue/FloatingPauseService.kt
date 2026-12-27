@@ -43,7 +43,7 @@ class FloatingPauseService : Service() {
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         } else 0
-        val state = app.db.queueFlow.value
+        val state = app.db.getQueueState()
         if (!state.active) {
             val placeholder = NotificationCompat.Builder(this, Notifier.CH_QUEUE)
                 .setSmallIcon(R.drawable.ic_notification)
@@ -60,7 +60,7 @@ class FloatingPauseService : Service() {
         val total = state.itemIds.size
         val title = if (state.paused) "Конвейер на паузе ($idx/$total)" else "Конвейер: $idx/$total"
         val currentName = state.currentItemId?.let { id ->
-            app.db.recordsFlow.value.firstOrNull { it.id == id }?.displayName
+            app.db.getById(id)?.displayName
         }.orEmpty()
 
         val openPi = PendingIntent.getActivity(
@@ -134,8 +134,8 @@ class FloatingPauseService : Service() {
                 }
                 setOnClickListener {
                     val app = application as UpReInstApp
-                    val st = app.db.queueFlow.value
-                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    val st = app.db.getQueueState()
+                    app.appScope.launch {
                         if (st.paused) app.queueManager.resumeQueue() else app.queueManager.pauseQueue()
                     }
                 }
@@ -147,7 +147,7 @@ class FloatingPauseService : Service() {
                 setPadding(dp(9), dp(2), dp(4), dp(2))
                 setOnClickListener {
                     val app = application as UpReInstApp
-                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    app.appScope.launch {
                         app.queueManager.stopQueue()
                     }
                 }

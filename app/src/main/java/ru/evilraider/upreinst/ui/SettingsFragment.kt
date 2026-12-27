@@ -176,6 +176,7 @@ class SettingsFragment : Fragment() {
             saveSettings(app, silent = true)
             if (app.settings.isDriveConnected()) {
                 app.settings.clearDriveAuth()
+                WorkScheduler.scheduleAll(app, app.settings)
                 loadFromSettings(app)
                 toast("Google Диск отключён")
             } else {

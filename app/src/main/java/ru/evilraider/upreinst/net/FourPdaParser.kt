@@ -412,7 +412,6 @@ object FourPdaParser {
         var score = 0
         val haystack = "$text $fileName $author"
         val lower = haystack.lowercase()
-        val abiTarget = "$fileName $text"
 
         // 1) Origin weight
         score += when (origin) {
@@ -469,6 +468,22 @@ object FourPdaParser {
         val wantX64 = effectiveAbi in setOf("x86_64", "x64", "amd64")
         val wantX86 = effectiveAbi == "x86"
 
+        val hasFileAbi = fileName.isNotBlank() && (
+            ARM64_REGEX.containsMatchIn(fileName) ||
+                ARM32_REGEX.containsMatchIn(fileName) ||
+                X86_64_REGEX.containsMatchIn(fileName) ||
+                X86_32_REGEX.containsMatchIn(fileName) ||
+                UNIVERSAL_REGEX.containsMatchIn(fileName)
+            )
+        val abiTarget = if (hasFileAbi) fileName else "$fileName $text"
+        val maxApiTarget = if (fileName.isNotBlank() && MAX_API_REGEX.containsMatchIn(fileName)) {
+            fileName
+        } else if (fileName.isBlank()) {
+            text
+        } else {
+            ""
+        }
+
         val hasArm64 = ARM64_REGEX.containsMatchIn(abiTarget)
         val hasArm32 = ARM32_REGEX.containsMatchIn(abiTarget)
         val hasX64 = X86_64_REGEX.containsMatchIn(abiTarget)
@@ -486,8 +501,10 @@ object FourPdaParser {
                 score -= 100
         }
 
-        MAX_API_REGEX.find(abiTarget)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { maxApi ->
-            if (maxApi < deviceSdk) score -= 100
+        if (maxApiTarget.isNotBlank()) {
+            MAX_API_REGEX.find(maxApiTarget)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { maxApi ->
+                if (maxApi < deviceSdk) score -= 100
+            }
         }
 
         // 7) Beta/alpha/debug penalty unless requested
@@ -606,41 +623,52 @@ object FourPdaParser {
         }
     }
 
-    private fun decodeFileName(raw: String): String {
+    internal fun decodeFileName(raw: String): String {
         if (!raw.contains('%')) return raw
         val safePlus = raw.replace("+", "%2B")
-        val bytes = runCatching {
-            val out = java.io.ByteArrayOutputStream(safePlus.length)
-            var i = 0
-            while (i < safePlus.length) {
-                if (safePlus[i] == '%' && i + 2 < safePlus.length) {
-                    val hex = safePlus.substring(i + 1, i + 3).toIntOrNull(16)
-                    if (hex != null) {
-                        out.write(hex)
-                        i += 3
-                        continue
-                    }
-                }
-                out.write(safePlus[i].code)
-                i++
-            }
-            out.toByteArray()
-        }.getOrNull() ?: return runCatching { URLDecoder.decode(safePlus, "windows-1251") }.getOrDefault(raw)
+        val sb = StringBuilder(safePlus.length)
+        val byteBuf = java.io.ByteArrayOutputStream()
 
-        val utf8 = runCatching {
-            val dec = Charsets.UTF_8.newDecoder()
-                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-            dec.decode(java.nio.ByteBuffer.wrap(bytes)).toString()
-        }.getOrNull()
-        if (utf8 != null) return utf8
-        return runCatching { String(bytes, java.nio.charset.Charset.forName("windows-1251")) }.getOrDefault(raw)
+        fun flushBytes() {
+            if (byteBuf.size() == 0) return
+            val bytes = byteBuf.toByteArray()
+            byteBuf.reset()
+            val utf8 = runCatching {
+                val dec = Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                dec.decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+            }.getOrNull()
+            if (utf8 != null) {
+                sb.append(utf8)
+            } else {
+                sb.append(runCatching { String(bytes, java.nio.charset.Charset.forName("windows-1251")) }.getOrDefault(""))
+            }
+        }
+
+        var i = 0
+        while (i < safePlus.length) {
+            if (safePlus[i] == '%' && i + 2 < safePlus.length) {
+                val hex = safePlus.substring(i + 1, i + 3).toIntOrNull(16)
+                if (hex != null) {
+                    byteBuf.write(hex)
+                    i += 3
+                    continue
+                }
+            }
+            flushBytes()
+            sb.append(safePlus[i])
+            i++
+        }
+        flushBytes()
+        return sb.toString()
     }
 
     private val NUMERIC_ENTITY_REGEX = Regex("""&#(\d+);|&#x([0-9a-fA-F]+);""")
+    private val BR_TAG_REGEX = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
 
     private fun toPlainText(raw: String): String =
-        raw.replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), " ")
+        raw.replace(BR_TAG_REGEX, " ")
             .replace(HTML_TAG_REGEX, " ")
             .replace("&amp;", "&")
             .replace("&lt;", "<")

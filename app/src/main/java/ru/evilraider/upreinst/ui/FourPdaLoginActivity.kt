@@ -58,10 +58,9 @@ class FourPdaLoginActivity : AppCompatActivity() {
         b.btnSaveCookies.setOnClickListener {
             cm.flush()
             val cookie = cm.getCookie("https://4pda.to/forum/index.php").orEmpty()
-            val hasAuth = cookie.contains("member_id=", ignoreCase = true) &&
-                cookie.contains("pass_hash=", ignoreCase = true)
-            if (cookie.isBlank() || !hasAuth) {
-                Toast.makeText(this, "Вход не выполнен (нет member_id/pass_hash) — сначала авторизуйся на 4PDA", Toast.LENGTH_LONG).show()
+            val hasAuth = ru.evilraider.upreinst.net.SourceClients.hasValidFourPdaAuthCookie(cookie)
+            if (!hasAuth) {
+                Toast.makeText(this, "Вход не выполнен (нет корректных member_id/pass_hash) — сначала авторизуйся на 4PDA", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
             (application as UpReInstApp).settings.fourPdaCookie = cookie

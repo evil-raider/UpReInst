@@ -44,6 +44,8 @@ object RootShell {
     @Volatile
     private var lastRootCheckAtMs: Long = 0L
 
+    private const val MAX_EXEC_OUTPUT_CHARS = 2 * 1024 * 1024
+
     fun exec(command: String, timeoutSec: Long = 120): ShellResult {
         var process: Process? = null
         return try {
@@ -51,12 +53,28 @@ object RootShell {
             val outBuf = StringBuffer()
             val errBuf = StringBuffer()
             val p = process
-            val tOut = Thread {
-                runCatching { p.inputStream.bufferedReader().forEachLine { outBuf.append(it).append('\n') } }
-            }
-            val tErr = Thread {
-                runCatching { p.errorStream.bufferedReader().forEachLine { errBuf.append(it).append('\n') } }
-            }
+            fun drainBounded(stream: java.io.InputStream, buf: StringBuffer): Thread =
+                Thread {
+                    runCatching {
+                        stream.bufferedReader().use { reader ->
+                            val chunk = CharArray(4096)
+                            var truncated = false
+                            while (true) {
+                                val n = reader.read(chunk)
+                                if (n <= 0) break
+                                val remaining = MAX_EXEC_OUTPUT_CHARS - buf.length
+                                if (remaining > 0) {
+                                    buf.append(chunk, 0, minOf(n, remaining))
+                                } else if (!truncated) {
+                                    buf.append("\n…[truncated]")
+                                    truncated = true
+                                }
+                            }
+                        }
+                    }
+                }.apply { isDaemon = true }
+            val tOut = drainBounded(p.inputStream, outBuf)
+            val tErr = drainBounded(p.errorStream, errBuf)
             tOut.start()
             tErr.start()
             val finished = p.waitFor(timeoutSec, TimeUnit.SECONDS)
@@ -117,6 +135,9 @@ object RootShell {
         """.trimIndent()
         AppLog.log(TAG, "Installing APK via root: ${apkFile.name}")
         val res = exec(cmd, timeoutSec = 180)
+        if (res.exitCode == -1) {
+            exec("rm -f $dst", timeoutSec = 10)
+        }
         return if (res.isSuccess && res.stdout.contains("Success", ignoreCase = true)) {
             AppLog.log(TAG, "APK installed OK: ${apkFile.name}")
             Result.success(Unit)
@@ -248,6 +269,9 @@ object RootShell {
         """.trimIndent()
         AppLog.log(TAG, "Installing module ZIP via root: ${zipFile.name}")
         val res = exec(cmd, timeoutSec = 240)
+        if (res.exitCode == -1) {
+            exec("rm -f $dst", timeoutSec = 10)
+        }
         return if (res.isSuccess) {
             AppLog.log(TAG, "Module installed OK: ${zipFile.name}")
             Result.success(res.combined.ifBlank { "Модуль установлен (требуется перезагрузка)" })
@@ -338,6 +362,9 @@ object RootShell {
         """.trimIndent()
         AppLog.log(TAG, "Backing up launcher data for $pkg")
         val res = exec(cmd, timeoutSec = 60)
+        if (res.exitCode == -1) {
+            exec("rm -f $tmpTarQ", timeoutSec = 10)
+        }
         return if (res.isSuccess && outputTarGz.exists() && outputTarGz.length() > 0L) {
             Result.success(Unit)
         } else {
@@ -368,10 +395,18 @@ object RootShell {
             fi
             OWNER=$(stat -c '%u:%g' $dataDir)
             cp $src $tmpTarQ && chmod 644 $tmpTarQ || exit 3
-            # Validate archive entries against Tar Slip (absolute paths, .., or unexpected roots)
-            BAD=$(tar -tzf $tmpTarQ 2>/dev/null | grep -E '(^/|\.\.|^[^d][^a]|^$)' | grep -vE '^(\./)?(databases|shared_prefs)(/|$)' | head -n 1)
-            if [ -n "${'$'}BAD" ]; then
-              echo "Небезопасный путь в архиве лаунчера: ${'$'}BAD" >&2
+            # Validate archive entries against Tar Slip:
+            # 1) Reject absolute paths and any '..' path segment
+            BAD_TRAV=$(tar -tzf $tmpTarQ 2>/dev/null | grep -E '(^/|(^|/)\.\.(/|$))' | head -n 1)
+            if [ -n "${'$'}BAD_TRAV" ]; then
+              echo "Небезопасный путь в архиве лаунчера: ${'$'}BAD_TRAV" >&2
+              rm -f $tmpTarQ
+              exit 5
+            fi
+            # 2) Reject any entry outside databases/ or shared_prefs/
+            BAD_ROOT=$(tar -tzf $tmpTarQ 2>/dev/null | grep -vE '^(\./)?(databases|shared_prefs)(/|$)' | head -n 1)
+            if [ -n "${'$'}BAD_ROOT" ]; then
+              echo "Недопустимый каталог в архиве лаунчера: ${'$'}BAD_ROOT" >&2
               rm -f $tmpTarQ
               exit 5
             fi
@@ -399,6 +434,9 @@ object RootShell {
         """.trimIndent()
         AppLog.log(TAG, "Restoring launcher data for $pkg")
         val res = exec(cmd, timeoutSec = 90)
+        if (res.exitCode == -1) {
+            exec("rm -rf $stageDirQ $tmpTarQ", timeoutSec = 10)
+        }
         return if (res.isSuccess) {
             AppLog.log(TAG, "Launcher restored OK: $pkg")
             Result.success(Unit)

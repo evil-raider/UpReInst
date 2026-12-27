@@ -86,21 +86,38 @@ class SettingsStore(context: Context) {
         }
         set(value) = prefs.edit().putInt(K_BACKUP_WEEKS, value.coerceIn(1, 26)).apply()
 
-    var scheduleSignature: String
-        get() = prefs.getString(K_SCHEDULE_SIGNATURE, "").orEmpty()
-        set(value) = prefs.edit().putString(K_SCHEDULE_SIGNATURE, value).apply()
+    fun getTaskScheduleSignature(taskKey: String): String =
+        prefs.getString("${K_SCHEDULE_SIG_PREFIX}$taskKey", "").orEmpty()
 
-    fun currentScheduleSignature(): String = listOf(
+    fun setTaskScheduleSignature(taskKey: String, sig: String) {
+        prefs.edit().putString("${K_SCHEDULE_SIG_PREFIX}$taskKey", sig).apply()
+    }
+
+    fun autoUpdateScheduleSignature(): String = listOf(
         autoUpdateEnabled,
         wifiOnlyAutoUpdate,
         autoUpdateChargingOnly,
         autoUpdateDayOfWeek,
         autoUpdateStartHour,
         autoUpdateStartMinute,
-        autoUpdateIntervalWeeks,
+        autoUpdateIntervalWeeks
+    ).joinToString("|")
+
+    fun manualReviewScheduleSignature(): String = listOf(
         manualReviewNotifyEnabled,
-        manualReviewIntervalWeeks,
+        autoUpdateChargingOnly,
+        autoUpdateDayOfWeek,
+        autoUpdateStartHour,
+        autoUpdateStartMinute,
+        manualReviewIntervalWeeks
+    ).joinToString("|")
+
+    fun backupScheduleSignature(): String = listOf(
         autoBackupEnabled,
+        autoUpdateChargingOnly,
+        autoUpdateDayOfWeek,
+        autoUpdateStartHour,
+        autoUpdateStartMinute,
         backupIntervalWeeks,
         isDriveConnected()
     ).joinToString("|")
@@ -332,7 +349,7 @@ class SettingsStore(context: Context) {
         private const val K_LLM_STALE_DAYS = "llm_stale_days"
         private const val K_BACKUP_WEEKS = "backup_weeks"
         private const val K_BACKUP_DAYS = "backup_days"
-        private const val K_SCHEDULE_SIGNATURE = "schedule_signature"
+        private const val K_SCHEDULE_SIG_PREFIX = "schedule_sig_"
         private const val K_GRACE_PREFIX = "sched_grace_"
         private const val K_DEFER_PREFIX = "sched_defer_"
         private const val K_BACKUP_KEEP_COUNT = "backup_keep_count"

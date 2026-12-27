@@ -65,14 +65,29 @@ object TelegramChannelParser {
     private val TAGS = Regex("""<[^>]+>""")
     private val NON_ALNUM = Regex("""[^a-zа-яё0-9]+""")
 
+    private val BR_TAG_REGEX = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+    private val MULTI_WS_REGEX = Regex("\\s+")
+    private val HANDLE_REGEX = Regex("[A-Za-z0-9_]{3,}")
+    private val RESERVED_HANDLES = setOf(
+        "joinchat", "addstickers", "addtheme", "share", "proxy", "socks", "iv", "c", "login", "boost", "s"
+    )
+
     fun extractChannelHandle(url: String): String? {
-        val tail = url.trim()
-            .substringAfter("t.me/", "")
-            .trimStart('@')
+        val raw = url.trim()
+        val lower = raw.lowercase()
+        val markerIdx = when {
+            lower.contains("t.me/") -> lower.indexOf("t.me/") + 5
+            lower.contains("telegram.me/") -> lower.indexOf("telegram.me/") + 12
+            else -> return null
+        }
+        val tail = raw.substring(markerIdx)
             .substringBefore("?")
-            .removePrefix("s/")
+            .substringBefore("#")
+            .trimStart('@')
+            .let { if (it.startsWith("s/", ignoreCase = true)) it.substring(2) else it }
         val handle = tail.substringBefore("/").trim()
-        return handle.takeIf { it.isNotBlank() && it.matches(Regex("[A-Za-z0-9_]{3,}")) }
+        if (handle.isBlank() || handle.lowercase() in RESERVED_HANDLES) return null
+        return handle.takeIf { HANDLE_REGEX.matches(it) }
     }
 
     fun buildQueryTerms(record: AppRecord): List<String> {
@@ -230,7 +245,7 @@ object TelegramChannelParser {
         input.lowercase()
             .replace(NON_ALNUM, " ")
             .trim()
-            .replace(Regex("\\s+"), " ")
+            .replace(MULTI_WS_REGEX, " ")
 
     internal fun transliterateRuToEn(input: String): String = buildString(input.length) {
         for (ch in input) {
@@ -255,7 +270,7 @@ object TelegramChannelParser {
     }
 
     private fun stripHtml(raw: String): String =
-        raw.replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), " ")
+        raw.replace(BR_TAG_REGEX, " ")
             .replace(TAGS, " ")
             .replace("&amp;", "&")
             .replace("&lt;", "<")
@@ -263,6 +278,6 @@ object TelegramChannelParser {
             .replace("&quot;", "\"")
             .replace("&#39;", "'")
             .replace("&nbsp;", " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(MULTI_WS_REGEX, " ")
             .trim()
 }

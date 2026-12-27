@@ -258,26 +258,45 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         writableDatabase.insertWithOnConflict("kv_state", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    private var cachedRecords: LinkedHashMap<String, AppRecord>? = null
+
+    private fun refreshCacheFromDb(): List<AppRecord> {
+        val list = getAllRecordsInternal()
+        val map = LinkedHashMap<String, AppRecord>(list.size)
+        for (rec in list) map[rec.id] = rec
+        cachedRecords = map
+        return list
+    }
+
+    private fun publishCachedRecords() {
+        val sorted = cachedRecords?.values?.sortedBy { it.displayName.lowercase() } ?: refreshCacheFromDb()
+        _recordsFlow.value = sorted
+    }
+
     @Synchronized
     fun reloadFlows() {
         ensureWarmedUpLocked()
-        _recordsFlow.value = getAllRecordsInternal()
+        _recordsFlow.value = refreshCacheFromDb()
         _queueFlow.value = getQueueStateInternal()
     }
 
     @Synchronized
     fun getAllRecords(): List<AppRecord> {
         ensureWarmedUpLocked()
-        return getAllRecordsInternal()
+        return cachedRecords?.values?.sortedBy { it.displayName.lowercase() } ?: refreshCacheFromDb()
     }
 
     private fun getAllRecordsInternal(): List<AppRecord> {
         val list = mutableListOf<AppRecord>()
-        readableDatabase.rawQuery("SELECT payload FROM records", null).use { c ->
+        readableDatabase.rawQuery("SELECT id, payload FROM records", null).use { c ->
             while (c.moveToNext()) {
+                val id = c.getString(0).orEmpty()
                 runCatching {
-                    AppRecord.fromJson(JSONObject(c.getString(0)))
+                    AppRecord.fromJson(JSONObject(c.getString(1)))
                 }.onSuccess { list.add(it) }
+                    .onFailure {
+                        ru.evilraider.upreinst.util.AppLog.warn("DB", "Skipped corrupt record row '$id': ${it.message}")
+                    }
             }
         }
         return list.sortedBy { it.displayName.lowercase() }
@@ -286,9 +305,13 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
     @Synchronized
     fun getById(id: String): AppRecord? {
         ensureWarmedUpLocked()
+        cachedRecords?.get(id)?.let { return it }
         readableDatabase.rawQuery("SELECT payload FROM records WHERE id = ?", arrayOf(id)).use { c ->
             if (c.moveToFirst()) {
-                return runCatching { AppRecord.fromJson(JSONObject(c.getString(0))) }.getOrNull()
+                return runCatching { AppRecord.fromJson(JSONObject(c.getString(0))) }
+                    .onFailure {
+                        ru.evilraider.upreinst.util.AppLog.warn("DB", "Corrupt record '$id': ${it.message}")
+                    }.getOrNull()
             }
         }
         return null
@@ -298,6 +321,14 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
     fun getByPackageOrModuleId(pkg: String, entryType: EntryType? = null): AppRecord? {
         if (pkg.isBlank()) return null
         ensureWarmedUpLocked()
+        // Exact match first so SQLite uses idx_records_pkg
+        readableDatabase.rawQuery("SELECT payload FROM records WHERE pkg = ?", arrayOf(pkg)).use { c ->
+            while (c.moveToNext()) {
+                val rec = runCatching { AppRecord.fromJson(JSONObject(c.getString(0))) }.getOrNull() ?: continue
+                if (entryType == null || rec.entryType == entryType) return rec
+            }
+        }
+        // Fallback case-insensitive lookup
         readableDatabase.rawQuery("SELECT payload FROM records WHERE LOWER(pkg) = LOWER(?)", arrayOf(pkg)).use { c ->
             while (c.moveToNext()) {
                 val rec = runCatching { AppRecord.fromJson(JSONObject(c.getString(0))) }.getOrNull() ?: continue
@@ -316,7 +347,12 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
             put("pkg", record.packageOrModuleId)
         }
         writableDatabase.insertWithOnConflict("records", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-        _recordsFlow.value = getAllRecordsInternal()
+        val cache = cachedRecords ?: LinkedHashMap<String, AppRecord>().also { map ->
+            getAllRecordsInternal().forEach { map[it.id] = it }
+            cachedRecords = map
+        }
+        cache[record.id] = record
+        publishCachedRecords()
     }
 
     @Synchronized
@@ -324,17 +360,47 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         if (records.isEmpty()) return
         ensureWarmedUpLocked()
         upsertAllInternal(records)
-        _recordsFlow.value = getAllRecordsInternal()
+        val cache = cachedRecords ?: LinkedHashMap<String, AppRecord>().also { map ->
+            getAllRecordsInternal().forEach { map[it.id] = it }
+            cachedRecords = map
+        }
+        for (rec in records) cache[rec.id] = rec
+        publishCachedRecords()
     }
 
     @Synchronized
     fun delete(id: String) {
+        ensureWarmedUpLocked()
         writableDatabase.delete("records", "id = ?", arrayOf(id))
-        _recordsFlow.value = getAllRecordsInternal()
+        cachedRecords?.remove(id)
+        publishCachedRecords()
+    }
+
+    @Synchronized
+    fun deleteAll(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        ensureWarmedUpLocked()
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (id in ids) {
+                db.delete("records", "id = ?", arrayOf(id))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        cachedRecords?.let { cache ->
+            for (id in ids) cache.remove(id)
+        }
+        publishCachedRecords()
     }
 
     @Synchronized
     fun replaceAllRecords(records: List<AppRecord>) {
+        // Restoring a backup provides an authoritative snapshot: skip seed/migrations afterward
+        warmedUp = true
+        attachedSettings?.seedInitialized = true
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -351,7 +417,10 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         } finally {
             db.endTransaction()
         }
-        _recordsFlow.value = getAllRecordsInternal()
+        val map = LinkedHashMap<String, AppRecord>(records.size)
+        for (rec in records) map[rec.id] = rec
+        cachedRecords = map
+        publishCachedRecords()
     }
 
     @Synchronized

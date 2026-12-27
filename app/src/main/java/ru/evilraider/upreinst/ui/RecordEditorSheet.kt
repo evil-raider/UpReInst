@@ -56,6 +56,7 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val dialog = super.onCreateDialog(savedInstanceState) as BottomSheetDialog
+        isCancelable = false
         dialog.setCanceledOnTouchOutside(false)
         dialog.setOnShowListener {
             dialog.findViewById<View>(com.google.android.material.R.id.touch_outside)
@@ -252,6 +253,7 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             b.btnSheetDefer.visibility = View.GONE
             b.btnSheetDelete.visibility = View.GONE
             b.spinnerSourceType.setSelection(sourceTypes.indexOf(SourceType.FOUR_PDA))
+            b.spinnerPolicy.setSelection(policies.indexOf(UpdatePolicy.AUTO).coerceAtLeast(0))
         }
 
         b.btnSheetSave.setOnClickListener { saveAndClose() }
@@ -525,6 +527,7 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             latestAssetUrl = if (resetStale) "" else base?.latestAssetUrl.orEmpty(),
             latestPostUrl = if (resetStale) "" else base?.latestPostUrl.orEmpty(),
             lastHeadSignature = if (resetStale) "" else base?.lastHeadSignature.orEmpty(),
+            customRule = if (resetStale) null else base?.customRule,
             latestUpstreamVersion = if (upstreamCleared) "" else base?.latestUpstreamVersion.orEmpty(),
             upstreamUpdateAvailable = if (upstreamCleared) false else (base?.upstreamUpdateAvailable ?: false),
             hasAutoUpdateReady = if (resetStale || isExcluded) false else (base?.hasAutoUpdateReady ?: false),

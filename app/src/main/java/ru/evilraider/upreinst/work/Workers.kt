@@ -49,6 +49,7 @@ class AutoUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWo
             requireCharging = app.settings.autoUpdateChargingOnly,
             requireNetwork = true,
             requireUnmetered = app.settings.wifiOnlyAutoUpdate,
+            offsetMinutes = WorkScheduler.STAGGER_AUTO_MINUTES,
             retryWorkerClass = AutoUpdateWorker::class.java
         ) {
             val result = UpdateEngine(app, app.db, app.settings).runAutoUpdateCycle()
@@ -74,6 +75,7 @@ class ManualReviewWorker(context: Context, params: WorkerParameters) : Coroutine
             requireCharging = app.settings.autoUpdateChargingOnly,
             requireNetwork = true,
             requireUnmetered = false,
+            offsetMinutes = WorkScheduler.STAGGER_MANUAL_MINUTES,
             retryWorkerClass = ManualReviewWorker::class.java
         ) {
             val items = UpdateEngine(app, app.db, app.settings).runManualReviewCycle()
@@ -104,6 +106,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             requireCharging = app.settings.autoUpdateChargingOnly,
             requireNetwork = driveConnected,
             requireUnmetered = false,
+            offsetMinutes = WorkScheduler.STAGGER_BACKUP_MINUTES,
             retryWorkerClass = BackupWorker::class.java
         ) {
             UpdateEngine.withCycleLock {
@@ -151,9 +154,9 @@ object WorkScheduler {
     const val DEFER_INTERVAL_MS = 24L * 60L * 60_000L
     const val MAX_DAILY_DEFERS = 3
 
-    private const val STAGGER_AUTO_MINUTES = 0
-    private const val STAGGER_MANUAL_MINUTES = 1
-    private const val STAGGER_BACKUP_MINUTES = 2
+    internal const val STAGGER_AUTO_MINUTES = 0
+    internal const val STAGGER_MANUAL_MINUTES = 1
+    internal const val STAGGER_BACKUP_MINUTES = 2
 
     /**
      * Pure calculation of the initial delay until the next occurrence of [dayOfWeek] (0 = any day,
@@ -208,7 +211,11 @@ object WorkScheduler {
         graceWindowMs: Long = GRACE_WINDOW_MS,
         checkIntervalMs: Long = GRACE_CHECK_INTERVAL_MS,
         deferIntervalMs: Long = DEFER_INTERVAL_MS,
-        maxDefers: Int = MAX_DAILY_DEFERS
+        maxDefers: Int = MAX_DAILY_DEFERS,
+        startHour: Int = 3,
+        startMinute: Int = 0,
+        offsetMinutes: Int = 0,
+        zoneId: ZoneId = ZoneId.systemDefault()
     ): RetryDecision {
         val effectiveStart = if (graceStartedAtMs > 0L) graceStartedAtMs else nowMs
         val elapsed = (nowMs - effectiveStart).coerceAtLeast(0L)
@@ -218,7 +225,18 @@ object WorkScheduler {
             return RetryDecision.WaitInGrace(delayMs = delayMs, graceStartedAtMs = effectiveStart)
         }
         return if (deferCount < maxDefers) {
-            val nextDayDelay = (deferIntervalMs - elapsed).coerceAtLeast(60L * 60_000L)
+            val nextDayDelay = if (elapsed < deferIntervalMs - 60L * 60_000L) {
+                deferIntervalMs - elapsed
+            } else {
+                computeInitialDelayMs(
+                    nowMs = nowMs,
+                    dayOfWeek = 0,
+                    startHour = startHour,
+                    startMinute = startMinute,
+                    offsetMinutes = offsetMinutes,
+                    zoneId = zoneId
+                )
+            }
             RetryDecision.DeferDay(nextDeferCount = deferCount + 1, delayMs = nextDayDelay)
         } else {
             RetryDecision.GiveUp(deferLimit = maxDefers)
@@ -281,6 +299,7 @@ object WorkScheduler {
         requireCharging: Boolean,
         requireNetwork: Boolean,
         requireUnmetered: Boolean,
+        offsetMinutes: Int = 0,
         retryWorkerClass: Class<out ListenableWorker>,
         action: suspend () -> ListenableWorker.Result
     ): ListenableWorker.Result {
@@ -296,7 +315,10 @@ object WorkScheduler {
         val decision = evaluateRetryDecision(
             nowMs = now,
             graceStartedAtMs = app.settings.getGraceStartedAtMs(taskKey),
-            deferCount = app.settings.getDeferCount(taskKey)
+            deferCount = app.settings.getDeferCount(taskKey),
+            startHour = app.settings.autoUpdateStartHour,
+            startMinute = app.settings.autoUpdateStartMinute,
+            offsetMinutes = offsetMinutes
         )
         val wm = WorkManager.getInstance(app)
         when (decision) {
@@ -316,9 +338,11 @@ object WorkScheduler {
                     .setInitialDelay(decision.delayMs, TimeUnit.MILLISECONDS)
                     .build()
                 wm.enqueueUniqueWork(retryWorkName, ExistingWorkPolicy.REPLACE, req)
+                val hours = decision.delayMs / 3_600_000L
+                val mins = (decision.delayMs % 3_600_000L) / 60_000L
                 AppLog.warn(
                     "Schedule",
-                    "$taskTitle: условия не выполнены ($reason) спустя 15 мин, отложено на 24ч (попытка ${decision.nextDeferCount}/$MAX_DAILY_DEFERS)"
+                    "$taskTitle: условия не выполнены ($reason) спустя 15 мин, отложено на ${hours}ч ${mins}м (попытка ${decision.nextDeferCount}/$MAX_DAILY_DEFERS)"
                 )
             }
             is RetryDecision.GiveUp -> {
@@ -338,28 +362,22 @@ object WorkScheduler {
      * Schedules background periodic tasks using pure WorkManager WITHOUT blocking constraints,
      * so jobs wake up at the scheduled time and enforce charging/network conditions via the
      * 15-minute grace window + 3x24h defer policy instead of firing later when the user wakes up.
+     * Signatures are tracked independently per task so e.g. connecting Drive only resets BackupWorker.
      */
     fun scheduleAll(context: Context, settings: SettingsStore, forceReschedule: Boolean = false) {
         val wm = WorkManager.getInstance(context)
-        val newSig = settings.currentScheduleSignature()
-        val changed = forceReschedule || newSig != settings.scheduleSignature
-        val policy = if (changed) {
-            ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE
-        } else {
-            ExistingPeriodicWorkPolicy.KEEP
-        }
         val nowMs = System.currentTimeMillis()
+        var anyChanged = false
 
-        if (changed) {
+        // 1. AutoUpdate
+        val autoSig = settings.autoUpdateScheduleSignature()
+        val autoChanged = forceReschedule || autoSig != settings.getTaskScheduleSignature(TASK_AUTO_UPDATE)
+        if (autoChanged) {
+            anyChanged = true
             wm.cancelUniqueWork(WORK_AUTO_UPDATE_RETRY)
-            wm.cancelUniqueWork(WORK_MANUAL_REVIEW_RETRY)
-            wm.cancelUniqueWork(WORK_BACKUP_RETRY)
             settings.clearRetryState(TASK_AUTO_UPDATE)
-            settings.clearRetryState(TASK_MANUAL_REVIEW)
-            settings.clearRetryState(TASK_BACKUP)
-            settings.scheduleSignature = newSig
+            settings.setTaskScheduleSignature(TASK_AUTO_UPDATE, autoSig)
         }
-
         if (settings.autoUpdateEnabled) {
             val intervalDays = settings.autoUpdateIntervalWeeks.toLong() * 7L
             val initialDelay = computeInitialDelayMs(
@@ -372,6 +390,7 @@ object WorkScheduler {
             val req = PeriodicWorkRequestBuilder<AutoUpdateWorker>(intervalDays, TimeUnit.DAYS)
                 .setInitialDelay(initialDelay, TimeUnit.MILLISECONDS)
                 .build()
+            val policy = if (autoChanged) ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE else ExistingPeriodicWorkPolicy.KEEP
             wm.enqueueUniquePeriodicWork(WORK_AUTO_UPDATE, policy, req)
         } else {
             wm.cancelUniqueWork(WORK_AUTO_UPDATE)
@@ -379,6 +398,15 @@ object WorkScheduler {
             settings.clearRetryState(TASK_AUTO_UPDATE)
         }
 
+        // 2. ManualReview
+        val manualSig = settings.manualReviewScheduleSignature()
+        val manualChanged = forceReschedule || manualSig != settings.getTaskScheduleSignature(TASK_MANUAL_REVIEW)
+        if (manualChanged) {
+            anyChanged = true
+            wm.cancelUniqueWork(WORK_MANUAL_REVIEW_RETRY)
+            settings.clearRetryState(TASK_MANUAL_REVIEW)
+            settings.setTaskScheduleSignature(TASK_MANUAL_REVIEW, manualSig)
+        }
         if (settings.manualReviewNotifyEnabled) {
             val intervalDays = settings.manualReviewIntervalWeeks.toLong() * 7L
             val initialDelay = computeInitialDelayMs(
@@ -391,6 +419,7 @@ object WorkScheduler {
             val req = PeriodicWorkRequestBuilder<ManualReviewWorker>(intervalDays, TimeUnit.DAYS)
                 .setInitialDelay(initialDelay, TimeUnit.MILLISECONDS)
                 .build()
+            val policy = if (manualChanged) ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE else ExistingPeriodicWorkPolicy.KEEP
             wm.enqueueUniquePeriodicWork(WORK_MANUAL_REVIEW, policy, req)
         } else {
             wm.cancelUniqueWork(WORK_MANUAL_REVIEW)
@@ -398,6 +427,15 @@ object WorkScheduler {
             settings.clearRetryState(TASK_MANUAL_REVIEW)
         }
 
+        // 3. Backup
+        val backupSig = settings.backupScheduleSignature()
+        val backupChanged = forceReschedule || backupSig != settings.getTaskScheduleSignature(TASK_BACKUP)
+        if (backupChanged) {
+            anyChanged = true
+            wm.cancelUniqueWork(WORK_BACKUP_RETRY)
+            settings.clearRetryState(TASK_BACKUP)
+            settings.setTaskScheduleSignature(TASK_BACKUP, backupSig)
+        }
         if (settings.autoBackupEnabled) {
             val intervalDays = settings.backupIntervalWeeks.toLong() * 7L
             val initialDelay = computeInitialDelayMs(
@@ -410,6 +448,7 @@ object WorkScheduler {
             val req = PeriodicWorkRequestBuilder<BackupWorker>(intervalDays, TimeUnit.DAYS)
                 .setInitialDelay(initialDelay, TimeUnit.MILLISECONDS)
                 .build()
+            val policy = if (backupChanged) ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE else ExistingPeriodicWorkPolicy.KEEP
             wm.enqueueUniquePeriodicWork(WORK_BACKUP, policy, req)
         } else {
             wm.cancelUniqueWork(WORK_BACKUP)
@@ -417,7 +456,7 @@ object WorkScheduler {
             settings.clearRetryState(TASK_BACKUP)
         }
 
-        if (changed) {
+        if (anyChanged) {
             AppLog.log(
                 "Schedule",
                 "Updated: auto=${if (settings.autoUpdateEnabled) "${settings.autoUpdateIntervalWeeks}w" else "off"}, " +

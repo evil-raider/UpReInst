@@ -385,8 +385,10 @@ object RulePackManager {
                 val buf = ByteArray(8192)
                 while (true) {
                     val entry = zis.nextEntry ?: break
-                    val baseName = entry.name.substringAfterLast('/').lowercase()
-                    if (!entry.isDirectory && baseName.endsWith(".json") && baseName !in IGNORED_ZIP_JSON) {
+                    val entryName = entry.name
+                    val baseName = entryName.substringAfterLast('/').lowercase()
+                    val isMacJunk = entryName.startsWith("__MACOSX/", ignoreCase = true) || baseName.startsWith("._")
+                    if (!entry.isDirectory && !isMacJunk && baseName.endsWith(".json") && baseName !in IGNORED_ZIP_JSON) {
                         val baos = java.io.ByteArrayOutputStream()
                         while (true) {
                             val n = zis.read(buf)
@@ -454,14 +456,26 @@ object RulePackManager {
             }
 
             if (match != null) {
+                val nextSourceType = rule.sourceType ?: match.sourceType
+                val nextSourceUrl = rule.sourceUrl.ifBlank { match.sourceUrl }
+                val sourceChanged = nextSourceType != match.sourceType ||
+                    nextSourceUrl.trim() != match.sourceUrl.trim()
+                val nextForkRepo = if (sourceChanged) {
+                    if (nextSourceType == SourceType.GITHUB) {
+                        ru.evilraider.upreinst.net.SourceClients.extractGitHubOwnerRepo(nextSourceUrl).orEmpty()
+                    } else ""
+                } else {
+                    match.forkRepo
+                }
                 val merged = match.copy(
                     displayName = rule.displayName.ifBlank { match.displayName },
                     packageOrModuleId = rule.packageOrModuleId.ifBlank { match.packageOrModuleId },
-                    sourceType = rule.sourceType ?: match.sourceType,
+                    sourceType = nextSourceType,
                     entryType = rule.entryType ?: match.entryType,
                     updatePolicy = rule.updatePolicy ?: match.updatePolicy,
-                    sourceUrl = rule.sourceUrl.ifBlank { match.sourceUrl },
+                    sourceUrl = nextSourceUrl,
                     backupSourceUrl = rule.backupSourceUrl.ifBlank { match.backupSourceUrl },
+                    forkRepo = nextForkRepo,
                     upstreamRepo = rule.upstreamRepo.ifBlank { match.upstreamRepo },
                     assetRegex = if (rule.hasHtmlSelectors() || rule.assetRegex.isNotBlank()) rule.assetRegex else match.assetRegex,
                     assetRegex2 = if (rule.hasHtmlSelectors() || rule.assetRegex2.isNotBlank()) rule.assetRegex2 else match.assetRegex2,
@@ -469,6 +483,11 @@ object RulePackManager {
                     preferredModder = rule.preferModder.ifBlank { match.preferredModder },
                     note = rule.note.ifBlank { match.note },
                     customRule = rule,
+                    latestVersion = if (sourceChanged) "" else match.latestVersion,
+                    latestAssetUrl = if (sourceChanged) "" else match.latestAssetUrl,
+                    latestPostUrl = if (sourceChanged) "" else match.latestPostUrl,
+                    lastHeadSignature = if (sourceChanged) "" else match.lastHeadSignature,
+                    hasAutoUpdateReady = if (sourceChanged) false else match.hasAutoUpdateReady,
                     lastError = "",
                     needsManualReview = false,
                     manualReason = ""
@@ -506,7 +525,7 @@ object RulePackManager {
                     assetRegex2 = rule.assetRegex2,
                     assetRegex3 = rule.assetRegex3,
                     preferredModder = rule.preferModder,
-                    updatePolicy = rule.updatePolicy ?: UpdatePolicy.MANUAL,
+                    updatePolicy = rule.updatePolicy ?: UpdatePolicy.AUTO,
                     note = rule.note,
                     customRule = rule
                 )

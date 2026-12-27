@@ -78,10 +78,7 @@ class DeviceSyncManager(
             val playAutoOff = playAutoUpdateOffMap[pkg]
             val directMatch = existingByPkg[pkg] ?: existingByPkgLower[pkg.lowercase()]
             val seedMatch = if (directMatch == null && labelKey.length >= 4) {
-                unmatchedSeedsByName.entries.firstOrNull { (k, rec) ->
-                    rec.packageOrModuleId !in seenAppPkgs &&
-                        (k == labelKey || (k.length >= 6 && labelKey.contains(k)) || (labelKey.length >= 6 && k.contains(labelKey)))
-                }?.value
+                unmatchedSeedsByName[labelKey]?.takeIf { it.packageOrModuleId !in seenAppPkgs }
             } else null
             val existing = directMatch ?: seedMatch
             val needCert = existing == null ||
@@ -141,6 +138,10 @@ class DeviceSyncManager(
                     (certSha.isNotBlank() && existing.installedCertSha256 != certSha)
 
                 if (changed) {
+                    val caughtUp = existing.latestVersion.isNotBlank() &&
+                        !ru.evilraider.upreinst.util.VersionComparator.isNewer(existing.latestVersion, verName)
+                    val clearManual = existing.isExcluded || resolvedUnknown ||
+                        (caughtUp && !existing.upstreamUpdateAvailable && !nextPlayAutoOff && existing.lastError.isBlank())
                     val rec = existing.copy(
                         packageOrModuleId = pkg,
                         displayName = existing.displayName.ifBlank { label },
@@ -153,24 +154,24 @@ class DeviceSyncManager(
                         sourceUrl = upgradedUrl,
                         updatePolicy = nextPolicy,
                         playAutoUpdateDisabled = nextPlayAutoOff,
-                        hasAutoUpdateReady = if (existing.latestVersion.isNotBlank() &&
-                            ru.evilraider.upreinst.util.VersionComparator.isNewer(existing.latestVersion, verName)
-                        ) existing.hasAutoUpdateReady else false,
-                        needsManualReview = if (existing.isExcluded || resolvedUnknown) false else existing.needsManualReview,
-                        manualReason = if (existing.isExcluded || resolvedUnknown || existing.manualReason == "Не установлено") "" else existing.manualReason,
+                        hasAutoUpdateReady = if (existing.latestVersion.isNotBlank() && !caughtUp) {
+                            existing.hasAutoUpdateReady
+                        } else false,
+                        needsManualReview = if (clearManual) false else existing.needsManualReview,
+                        manualReason = if (clearManual || existing.manualReason == "Не установлено") "" else existing.manualReason,
                         lastUpdatedAtEpochMs = System.currentTimeMillis()
                     )
                     toUpsert[rec.id] = rec
                     updated++
                 }
             } else {
-                // Default unknown-installer apps to 4PDA mod per user workflow
+                // Default unknown-installer apps to 4PDA mod per user workflow; default update policy is AUTO
                 val finalSource = if (detectedSource == SourceType.UNKNOWN) SourceType.FOUR_PDA else detectedSource
                 val url = buildStoreUrl(finalSource, pkg)
                 val isModDefault = finalSource == SourceType.FOUR_PDA
                 val initialPolicy = when {
                     finalSource == SourceType.GOOGLE_PLAY && playAutoOff != true -> UpdatePolicy.STORE_AUTO
-                    else -> UpdatePolicy.MANUAL
+                    else -> UpdatePolicy.AUTO
                 }
                 val newRec = AppRecord(
                     id = "app:$pkg",
@@ -237,7 +238,7 @@ class DeviceSyncManager(
                 val existing = existingByMod[mod.id]
                     ?: existingByMod.values.firstOrNull {
                         it.packageOrModuleId.equals(mod.id, ignoreCase = true) ||
-                            (mod.name.length >= 4 && it.displayName.contains(mod.name, ignoreCase = true))
+                            (mod.name.isNotBlank() && it.displayName.equals(mod.name, ignoreCase = true))
                     }
                 if (existing != null) {
                     seenModIds.add(existing.packageOrModuleId)
@@ -264,7 +265,7 @@ class DeviceSyncManager(
                         packageOrModuleId = mod.id,
                         entryType = EntryType.KERNELSU_MODULE,
                         sourceType = SourceType.UNKNOWN,
-                        updatePolicy = UpdatePolicy.MANUAL,
+                        updatePolicy = UpdatePolicy.AUTO,
                         note = mod.description,
                         installedVersion = mod.version,
                         installedVersionCode = mod.versionCode,
@@ -295,8 +296,8 @@ class DeviceSyncManager(
         if (toUpsert.isNotEmpty()) {
             db.upsertAll(toUpsert.values.toList())
         }
-        idsToDelete.distinct().forEach { dupId ->
-            db.delete(dupId)
+        if (idsToDelete.isNotEmpty()) {
+            db.deleteAll(idsToDelete.distinct())
         }
 
         AppLog.log(
@@ -327,6 +328,9 @@ class DeviceSyncManager(
                 buildStoreUrl(newSource, pkg)
             } else existing.sourceUrl
             val resolved = existing.sourceType == SourceType.UNKNOWN && newSource != SourceType.UNKNOWN
+            val caughtUp = existing.latestVersion.isNotBlank() &&
+                !ru.evilraider.upreinst.util.VersionComparator.isNewer(existing.latestVersion, verName)
+            val clearManual = resolved || (caughtUp && !existing.upstreamUpdateAvailable && !existing.isPlayAutoUpdateOff && existing.lastError.isBlank())
             db.upsert(
                 existing.copy(
                     installedVersion = verName,
@@ -337,17 +341,17 @@ class DeviceSyncManager(
                     sourceType = newSource,
                     sourceUrl = newUrl,
                     hasAutoUpdateReady = false,
-                    needsManualReview = if (resolved) false else existing.needsManualReview,
-                    manualReason = if (resolved || existing.manualReason == "Не установлено") "" else existing.manualReason,
+                    needsManualReview = if (clearManual) false else existing.needsManualReview,
+                    manualReason = if (clearManual || existing.manualReason == "Не установлено") "" else existing.manualReason,
                     lastUpdatedAtEpochMs = System.currentTimeMillis()
                 )
             )
             AppLog.log("PkgEvent", "Updated $pkg -> $verName ($newSource)")
         } else {
-            // Default unknown-installer apps to 4PDA mod per user workflow
+            // Default unknown-installer apps to 4PDA mod per user workflow; default update policy is AUTO
             val finalSource = if (detected == SourceType.UNKNOWN) SourceType.FOUR_PDA else detected
             val isModDefault = finalSource == SourceType.FOUR_PDA
-            val initialPolicy = if (finalSource == SourceType.GOOGLE_PLAY) UpdatePolicy.STORE_AUTO else UpdatePolicy.MANUAL
+            val initialPolicy = if (finalSource == SourceType.GOOGLE_PLAY) UpdatePolicy.STORE_AUTO else UpdatePolicy.AUTO
             db.upsert(
                 AppRecord(
                     id = "app:$pkg",

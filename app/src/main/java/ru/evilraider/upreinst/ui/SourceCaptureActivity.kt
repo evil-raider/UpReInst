@@ -66,9 +66,10 @@ class SourceCaptureActivity : AppCompatActivity() {
         targetRecord = recordId.takeIf { it.isNotBlank() }?.let { app.db.getById(it) }
         val rawStartUrl = (intent.getStringExtra(EXTRA_URL)
             ?.takeIf { it.isNotBlank() }
-            ?: targetRecord?.effectiveOpenUrl()
+            ?: targetRecord?.effectiveOpenUrl()?.takeIf { it.isNotBlank() }
             ?: "https://4pda.to/forum/").trim()
         val startUrl = when {
+            rawStartUrl.isBlank() -> "https://4pda.to/forum/"
             rawStartUrl.startsWith("http://", ignoreCase = true) ||
                 rawStartUrl.startsWith("https://", ignoreCase = true) -> rawStartUrl
             rawStartUrl.contains("://") -> "https://4pda.to/forum/"
@@ -139,7 +140,7 @@ class SourceCaptureActivity : AppCompatActivity() {
                 val cm = CookieManager.getInstance()
                 cm.flush()
                 val cookie = cm.getCookie("https://4pda.to/forum/index.php").orEmpty()
-                if (cookie.contains("member_id=", ignoreCase = true) && cookie.contains("pass_hash=", ignoreCase = true)) {
+                if (ru.evilraider.upreinst.net.SourceClients.hasValidFourPdaAuthCookie(cookie)) {
                     app.settings.fourPdaCookie = cookie
                 }
             }

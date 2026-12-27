@@ -44,6 +44,7 @@ class AppsFragment : Fragment() {
     private var currentFilter = ListFilter.ALL
     private var searchQuery = ""
     private val chipIds = HashMap<ListFilter, Int>()
+    private val inFlightQuickRunIds = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -66,6 +67,7 @@ class AppsFragment : Fragment() {
             },
             onStatusClick = { rec -> handleStatusClick(app, rec) },
             onOpenClick = { rec -> handleOpenClick(rec) },
+            onModeLongClick = { rec -> handleModeLongClick(app, rec) },
             onQuickRunClick = { rec -> handleQuickRunClick(app, rec) }
         )
         b.appsRecycler.layoutManager = LinearLayoutManager(requireContext())
@@ -157,6 +159,8 @@ class AppsFragment : Fragment() {
                     }
                     checkRootAsync()
                     toast("+${summary.addedApps} / обн. ${summary.updatedApps} / модулей ${summary.syncedModules}")
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     toast("Ошибка обновления: ${e.message}")
                 } finally {
@@ -284,6 +288,40 @@ class AppsFragment : Fragment() {
             }
     }
 
+    /** Column 2 (long press): toggles Auto <-> Manual update policy directly from the list. */
+    private fun handleModeLongClick(app: UpReInstApp, rec: AppRecord) {
+        val nextPolicy = if (rec.sourceType == SourceType.GOOGLE_PLAY) {
+            if (rec.updatePolicy == UpdatePolicy.STORE_AUTO) UpdatePolicy.MANUAL else UpdatePolicy.STORE_AUTO
+        } else {
+            if (rec.updatePolicy == UpdatePolicy.AUTO) UpdatePolicy.MANUAL else UpdatePolicy.AUTO
+        }
+        val canPromoteAuto = nextPolicy == UpdatePolicy.AUTO &&
+            rec.supportsRootAutoInstall() &&
+            rec.latestAssetUrl.isNotBlank() &&
+            rec.latestVersion.isNotBlank() &&
+            (rec.installState != InstallState.INSTALLED ||
+                rec.installedVersion.isBlank() ||
+                ru.evilraider.upreinst.util.VersionComparator.isNewer(rec.latestVersion, rec.installedVersion))
+        val clearManualHint = nextPolicy == UpdatePolicy.AUTO &&
+            rec.manualReason.contains("ручной режим", ignoreCase = true)
+        val updated = rec.copy(
+            updatePolicy = nextPolicy,
+            hasAutoUpdateReady = when (nextPolicy) {
+                UpdatePolicy.MANUAL -> false
+                UpdatePolicy.AUTO -> rec.hasAutoUpdateReady || canPromoteAuto
+                else -> false
+            },
+            needsManualReview = if (clearManualHint) false else rec.needsManualReview,
+            manualReason = if (clearManualHint) "" else rec.manualReason
+        )
+        viewLifecycleOwner.lifecycleScope.launch {
+            withContext(Dispatchers.IO) { app.db.upsert(updated) }
+            if (isAdded) {
+                toast("${rec.displayName}: ${updated.modeShortLabel()} (${nextPolicy.label})")
+            }
+        }
+    }
+
     /** Column 3 (↓ / ↻): runs full cycle (sync + check + download + Root install) or explains why it cannot run. */
     private fun handleQuickRunClick(app: UpReInstApp, rec: AppRecord) {
         val blockReason = UpdateEngine.canRunFullCycleReason(rec)
@@ -291,25 +329,33 @@ class AppsFragment : Fragment() {
             toast(blockReason)
             return
         }
+        if (!inFlightQuickRunIds.add(rec.id)) {
+            toast("${rec.displayName}: уже выполняется…")
+            return
+        }
         viewLifecycleOwner.lifecycleScope.launch {
-            toast("Проверяю и устанавливаю: ${rec.displayName}…")
-            val resultRes = withContext(Dispatchers.IO) {
-                runCatching { UpdateEngine(app, app.db, app.settings).runFullCycleForRecord(rec) }
-            }
-            if (!isAdded || _binding == null) return@launch
-            resultRes.onSuccess { result ->
-                toast("${rec.displayName}: ${result.message}")
-                if (!result.installed && result.fourPdaCandidates.isNotEmpty()) {
-                    FourPdaCandidatePicker.show(
-                        requireContext(),
-                        viewLifecycleOwner.lifecycleScope,
-                        app,
-                        result.record,
-                        result.fourPdaCandidates
-                    )
+            try {
+                toast("Проверяю и устанавливаю: ${rec.displayName}…")
+                val resultRes = withContext(Dispatchers.IO) {
+                    runCatching { UpdateEngine(app, app.db, app.settings).runFullCycleForRecord(rec) }
                 }
-            }.onFailure { err ->
-                toast("${rec.displayName}: ошибка ${err.message}")
+                if (!isAdded || _binding == null) return@launch
+                resultRes.onSuccess { result ->
+                    toast("${rec.displayName}: ${result.message}")
+                    if (!result.installed && result.fourPdaCandidates.isNotEmpty()) {
+                        FourPdaCandidatePicker.show(
+                            requireContext(),
+                            viewLifecycleOwner.lifecycleScope,
+                            app,
+                            result.record,
+                            result.fourPdaCandidates
+                        )
+                    }
+                }.onFailure { err ->
+                    toast("${rec.displayName}: ошибка ${err.message}")
+                }
+            } finally {
+                inFlightQuickRunIds.remove(rec.id)
             }
         }
     }

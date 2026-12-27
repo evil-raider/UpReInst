@@ -131,6 +131,8 @@ class BackupManager(
             zf.getEntry("settings.json")?.let { se ->
                 val settingsText = zf.getInputStream(se).bufferedReader().use { it.readText() }
                 settings.importFromJson(JSONObject(settingsText))
+                AppLog.detailedEnabled = settings.detailedLoggingEnabled
+                ru.evilraider.upreinst.work.WorkScheduler.scheduleAll(context, settings, forceReschedule = true)
             }
 
             if (restoreLawndesk) {

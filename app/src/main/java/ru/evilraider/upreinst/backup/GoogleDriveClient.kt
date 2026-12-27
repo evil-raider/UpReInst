@@ -345,8 +345,14 @@ class GoogleDriveClient(private val settings: SettingsStore) {
                         .delete()
                         .build()
                 },
-                handleResponse = { Unit }
+                handleResponse = { resp ->
+                    if (!resp.isSuccessful) {
+                        AppLog.warn("Drive", "Delete $fileId failed: HTTP ${resp.code}")
+                    }
+                }
             )
+        }.onFailure {
+            AppLog.warn("Drive", "Delete $fileId failed: ${it.message}")
         }
     }
 
