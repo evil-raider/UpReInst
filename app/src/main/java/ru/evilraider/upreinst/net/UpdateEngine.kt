@@ -78,9 +78,11 @@ class UpdateEngine(
                             latestPostUrl = res.postUrl.orEmpty().ifBlank { updated.latestPostUrl },
                             hasAutoUpdateReady = autoReady,
                             needsManualReview = isNewer && !autoReady && record.updatePolicy != UpdatePolicy.STORE_AUTO,
-                            manualReason = if (isNewer && !autoReady && record.updatePolicy != UpdatePolicy.STORE_AUTO) {
-                                "Правило: $ver (уст. ${record.installedVersion})"
-                            } else "",
+                            manualReason = when {
+                                !isNewer || autoReady || record.updatePolicy == UpdatePolicy.STORE_AUTO -> ""
+                                dl.isBlank() -> "Найдена $ver (уст. ${record.installedVersion}), но нет прямой ссылки на APK — открой сайт и скачай вручную"
+                                else -> "Доступна $ver (уст. ${record.installedVersion}, ручной режим) — нажми ↓ для установки"
+                            },
                             lastError = ""
                         )
                     }
@@ -141,9 +143,10 @@ class UpdateEngine(
                                 else -> false
                             },
                             manualReason = when {
-                                filterMissing -> "GitHub ${rel.tag}: файл не совпал с фильтром (${record.orderedSearchPatterns().joinToString(" / ")})"
-                                autoAssetMissing -> "GitHub ${rel.tag}: не найден подходящий файл"
-                                isNewer && record.updatePolicy == UpdatePolicy.MANUAL -> "GitHub: ${rel.tag}"
+                                filterMissing -> "GitHub ${rel.tag}: нет файла под фильтр «${record.orderedSearchPatterns().joinToString(" / ")}» — проверь фильтр в карточке"
+                                autoAssetMissing -> "GitHub ${rel.tag}: не найден APK/ZIP для твоей архитектуры — открой релиз вручную"
+                                isNewer && record.updatePolicy == UpdatePolicy.MANUAL ->
+                                    "Доступна ${rel.tag} (уст. ${record.installedVersion}, ручной режим) — нажми ↓ для установки"
                                 else -> ""
                             },
                             lastError = ""
@@ -178,7 +181,9 @@ class UpdateEngine(
                             hasAutoUpdateReady = isNewer && rel.assetUrl.isNotBlank() &&
                                 record.updatePolicy == UpdatePolicy.AUTO,
                             needsManualReview = isNewer && record.updatePolicy == UpdatePolicy.MANUAL,
-                            manualReason = if (isNewer && record.updatePolicy == UpdatePolicy.MANUAL) "KernelSU: ${rel.tag}" else "",
+                            manualReason = if (isNewer && record.updatePolicy == UpdatePolicy.MANUAL) {
+                                "Доступна ${rel.tag} (уст. ${record.installedVersion}, ручной режим) — нажми ↓ для установки"
+                            } else "",
                             lastError = ""
                         )
                     }.onFailure { err ->
@@ -220,9 +225,9 @@ class UpdateEngine(
                             manualReason = when {
                                 !isNewer || record.updatePolicy == UpdatePolicy.STORE_AUTO -> ""
                                 record.updatePolicy == UpdatePolicy.MANUAL ->
-                                    "RuStore: $ver (уст. ${record.installedVersion})"
+                                    "Доступна $ver (уст. ${record.installedVersion}, ручной режим) — нажми ↓ или обнови в RuStore"
                                 record.updatePolicy == UpdatePolicy.AUTO && !canAutoInstall ->
-                                    "RuStore: $ver (нет прямой ссылки — обнови в RuStore)"
+                                    "Найдена $ver (уст. ${record.installedVersion}), но RuStore не отдал прямую ссылку — обнови в RuStore"
                                 else -> ""
                             },
                             lastError = ""
@@ -254,13 +259,25 @@ class UpdateEngine(
                     !isNewer -> false
                     else -> res.requiresManual || record.updatePolicy == UpdatePolicy.MANUAL || res.downloadUrl.isNullOrBlank()
                 }
+                val clearReason = when {
+                    !needsManual -> ""
+                    foundVer.isBlank() -> res.message
+                    res.downloadUrl.isNullOrBlank() ->
+                        "Найдена $foundVer (уст. ${record.installedVersion}), но в посте 4PDA нет прямой ссылки на APK — открой пост и скачай вручную"
+                    record.updatePolicy == UpdatePolicy.MANUAL ->
+                        "Доступна $foundVer (уст. ${record.installedVersion}, ручной режим) — нажми ↓ для установки"
+                    settings.fourPdaCookie.isBlank() ->
+                        "Найдена $foundVer (уст. ${record.installedVersion}), но нет куки 4PDA — войди в Настройках"
+                    else ->
+                        "Найдена $foundVer (уст. ${record.installedVersion}), но кандидат ненадёжный — нажми «Проверь!» и выбери нужный"
+                }
                 updated = updated.copy(
                     latestVersion = foundVer.ifBlank { updated.latestVersion },
                     latestAssetUrl = res.downloadUrl.orEmpty(),
                     latestPostUrl = res.postUrl.orEmpty().ifBlank { updated.latestPostUrl },
                     hasAutoUpdateReady = isAutoReady,
                     needsManualReview = needsManual,
-                    manualReason = if (needsManual) res.message else "",
+                    manualReason = clearReason,
                     lastError = ""
                 )
             }
@@ -276,7 +293,9 @@ class UpdateEngine(
                             latestAssetUrl = url,
                             hasAutoUpdateReady = changed && record.updatePolicy == UpdatePolicy.AUTO,
                             needsManualReview = changed && record.updatePolicy == UpdatePolicy.MANUAL,
-                            manualReason = if (changed && record.updatePolicy == UpdatePolicy.MANUAL) "Direct APK обновлён" else "",
+                            manualReason = if (changed && record.updatePolicy == UpdatePolicy.MANUAL) {
+                                "Файл на сервере обновился (ручной режим) — нажми ↓ для установки"
+                            } else "",
                             lastError = ""
                         )
                     }.onFailure { err ->
@@ -296,7 +315,10 @@ class UpdateEngine(
                         latestVersion = match.version.ifBlank { updated.latestVersion },
                         latestPostUrl = match.postUrl,
                         needsManualReview = isNewer,
-                        manualReason = if (isNewer) tgRes.message else "",
+                        manualReason = if (isNewer) {
+                            val verLabel = match.version.ifBlank { "новая сборка" }
+                            "В Telegram найдена $verLabel (уст. ${record.installedVersion}) — открой пост и скачай вручную"
+                        } else "",
                         lastError = ""
                     )
                 } else {

@@ -67,13 +67,13 @@ enum class EntryStatus(
     val badgeText: String
 ) {
     ERROR(0, "⚠ ", "Сбой!"),
-    LLM_STALE(1, "⚠ ", "Устарел!"),
-    NO_SOURCE(2, "", "Настрой!"),
-    NOT_INSTALLED(3, "× ", "Удалён!"),
-    LLM_UPDATE(4, "↻ ", "Апстрим!"),
-    AUTO_READY(5, "↑ ", "Обнова!"),
-    MANUAL_REVIEW(6, "• ", "Проверь!"),
-    PLAY_NO_AUTO(7, "", "Проверь!"),
+    NO_SOURCE(1, "", "Настрой!"),
+    NOT_INSTALLED(2, "× ", "Удалён!"),
+    MANUAL_REVIEW(3, "• ", "Проверь!"),
+    PLAY_NO_AUTO(4, "", "Проверь!"),
+    LLM_STALE(5, "⚠ ", "Устарел!"),
+    LLM_UPDATE(6, "↻ ", "Апстрим!"),
+    AUTO_READY(7, "↑ ", "Обнова!"),
     OK(8, "", "OK"),
     STORE(9, "", "OK"),
     FROZEN(10, "", "—"),
@@ -235,13 +235,13 @@ data class AppRecord(
         isExcluded -> EntryStatus.EXCLUDED
         updatePolicy == UpdatePolicy.FREEZE -> EntryStatus.FROZEN
         lastError.isNotBlank() -> EntryStatus.ERROR
-        isLlmStale(nowMs, llmStaleDays) -> EntryStatus.LLM_STALE
         hasMissingSourceConfig() -> EntryStatus.NO_SOURCE
         installState == InstallState.NOT_INSTALLED -> EntryStatus.NOT_INSTALLED
+        needsManualReview && !upstreamUpdateAvailable && !hasAutoUpdateReady && shouldAppearInManualQueue() -> EntryStatus.MANUAL_REVIEW
+        isPlayAutoUpdateOff -> EntryStatus.PLAY_NO_AUTO
+        isLlmStale(nowMs, llmStaleDays) -> EntryStatus.LLM_STALE
         upstreamUpdateAvailable -> EntryStatus.LLM_UPDATE
         hasAutoUpdateReady -> EntryStatus.AUTO_READY
-        needsManualReview && shouldAppearInManualQueue() -> EntryStatus.MANUAL_REVIEW
-        isPlayAutoUpdateOff -> EntryStatus.PLAY_NO_AUTO
         sourceType == SourceType.GOOGLE_PLAY || sourceType == SourceType.RUSTORE -> EntryStatus.STORE
         else -> EntryStatus.OK
     }
