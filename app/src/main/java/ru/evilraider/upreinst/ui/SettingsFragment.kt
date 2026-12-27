@@ -39,6 +39,8 @@ class SettingsFragment : Fragment() {
     private val b get() = _binding!!
 
     private val dateFmt = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault())
+    private var selectedStartHour: Int = 3
+    private var selectedStartMinute: Int = 0
 
     private val importRulesLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -187,6 +189,19 @@ class SettingsFragment : Fragment() {
         }
         b.btnDriveGuide.setOnClickListener { showDriveGuideDialog() }
         b.btnGithubTokenGuide.setOnClickListener { showGithubTokenGuideDialog() }
+        b.btnScheduleTime.setOnClickListener {
+            android.app.TimePickerDialog(
+                requireContext(),
+                { _, hour, minute ->
+                    selectedStartHour = hour
+                    selectedStartMinute = minute
+                    b.btnScheduleTime.text = "%02d:%02d".format(hour, minute)
+                },
+                selectedStartHour,
+                selectedStartMinute,
+                true
+            ).show()
+        }
         b.btnSaveSettings.setOnClickListener { saveSettings(app, silent = false) }
     }
 
@@ -309,12 +324,27 @@ class SettingsFragment : Fragment() {
         val s = app.settings
         b.switchAutoUpdate.isChecked = s.autoUpdateEnabled
         b.switchWifiOnly.isChecked = s.wifiOnlyAutoUpdate
+        b.switchChargingOnly.isChecked = s.autoUpdateChargingOnly
         b.switchManualNotify.isChecked = s.manualReviewNotifyEnabled
         b.switchAutoBackup.isChecked = s.autoBackupEnabled
-        b.editAutoDays.setText(s.autoUpdateIntervalDays.toString())
-        b.editManualDays.setText(s.manualReviewIntervalDays.toString())
+
+        val dayOptions = listOf(
+            "Любой день", "Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"
+        )
+        b.spinnerScheduleDay.adapter = android.widget.ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_dropdown_item,
+            dayOptions
+        )
+        b.spinnerScheduleDay.setSelection(s.autoUpdateDayOfWeek.coerceIn(0, 7))
+        selectedStartHour = s.autoUpdateStartHour
+        selectedStartMinute = s.autoUpdateStartMinute
+        b.btnScheduleTime.text = "%02d:%02d".format(selectedStartHour, selectedStartMinute)
+
+        b.editAutoWeeks.setText(s.autoUpdateIntervalWeeks.toString())
+        b.editManualWeeks.setText(s.manualReviewIntervalWeeks.toString())
         b.editLlmStaleDays.setText(s.llmStaleDays.toString())
-        b.editBackupDays.setText(s.backupIntervalDays.toString())
+        b.editBackupWeeks.setText(s.backupIntervalWeeks.toString())
         b.editKeepCount.setText(s.backupKeepCount.toString())
         b.switchIncludeLawndesk.isChecked = s.backupIncludeLawndesk
         b.editLauncherPkg.setText(s.launcherPackage)
@@ -352,7 +382,25 @@ class SettingsFragment : Fragment() {
         val all = app.db.recordsFlow.value
         val ruleCount = all.count { it.customRule?.enabled == true }
         val excludedCount = all.count { it.isExcluded }
-        val llmInfo = if (s.llmStaleDays > 0) "${s.llmStaleDays}д" else "авто ${s.autoUpdateIntervalDays}д / руч. ${s.manualReviewIntervalDays}д"
+        val llmInfo = if (s.llmStaleDays > 0) {
+            "${s.llmStaleDays}д"
+        } else {
+            "авто ${s.autoUpdateIntervalWeeks} нед. / руч. ${s.manualReviewIntervalWeeks} нед."
+        }
+        val dayText = WorkScheduler.dayOfWeekLabel(s.autoUpdateDayOfWeek)
+        val timeText = "%02d:%02d".format(s.autoUpdateStartHour, s.autoUpdateStartMinute)
+        val flags = buildList {
+            if (s.wifiOnlyAutoUpdate) add("Wi-Fi")
+            if (s.autoUpdateChargingOnly) add("зарядка")
+        }.joinToString("+").ifBlank { "без огр." }
+        val deferredInfo = buildList {
+            val ad = s.getDeferCount(WorkScheduler.TASK_AUTO_UPDATE)
+            val md = s.getDeferCount(WorkScheduler.TASK_MANUAL_REVIEW)
+            val bd = s.getDeferCount(WorkScheduler.TASK_BACKUP)
+            if (ad > 0) add("авто $ad/3")
+            if (md > 0) add("ручн. $md/3")
+            if (bd > 0) add("бэкап $bd/3")
+        }.joinToString(", ")
         val proxyInfo = if (s.isSocks5Active()) "${s.socks5Host}:${s.socks5Port}" else "выкл."
         val logInfo = if (s.detailedLoggingEnabled) "подробный" else "обычный"
         b.driveStatusText.text = if (s.isDriveConnected()) {
@@ -368,11 +416,13 @@ class SettingsFragment : Fragment() {
             }
             if (_binding == null || !isAdded) return@launch
             b.statusSummary.text =
+                "График: $dayText $timeText ($flags) • Авто ${s.autoUpdateIntervalWeeks}н / Ручн. ${s.manualReviewIntervalWeeks}н / Бэкап ${s.backupIntervalWeeks}н\n" +
+                (if (deferredInfo.isNotBlank()) "Отложено: $deferredInfo\n" else "") +
                 "Автообн.: ${fmt(s.lastAutoUpdateEpochMs)} • Ручн.: ${fmt(s.lastManualNotifyEpochMs)}\n" +
                 "Бэкап: ${fmt(s.lastBackupEpochMs)} (лок. $localCount/${s.backupKeepCount}) • Drive: ${fmt(s.lastDriveBackupEpochMs)}\n" +
                 "4PDA куки: ${if (s.fourPdaCookie.isNotBlank()) "сохранены" else "нет"} • Правила: $ruleCount • Исключ.: $excludedCount\n" +
                 "Порог LLM: $llmInfo • ABI: ${s.preferredAbi} • Overlay: ${if (app.queueManager.canDrawOverlays()) "OK" else "нет права"}\n" +
-                "SOCKS5: $proxyInfo • Лог: $logInfo ($logDays дн.)"
+                "SOCKS5: $proxyInfo • Лог: $logInfo ($logDays дн. / 90)"
         }
     }
 
@@ -381,12 +431,16 @@ class SettingsFragment : Fragment() {
         val abiKeys = listOf("auto", "arm64-v8a", "armeabi-v7a", "x86_64", "x86", "universal")
         s.autoUpdateEnabled = b.switchAutoUpdate.isChecked
         s.wifiOnlyAutoUpdate = b.switchWifiOnly.isChecked
+        s.autoUpdateChargingOnly = b.switchChargingOnly.isChecked
         s.manualReviewNotifyEnabled = b.switchManualNotify.isChecked
         s.autoBackupEnabled = b.switchAutoBackup.isChecked
-        s.autoUpdateIntervalDays = b.editAutoDays.text?.toString()?.toIntOrNull() ?: 14
-        s.manualReviewIntervalDays = b.editManualDays.text?.toString()?.toIntOrNull() ?: 30
+        s.autoUpdateDayOfWeek = b.spinnerScheduleDay.selectedItemPosition.coerceIn(0, 7)
+        s.autoUpdateStartHour = selectedStartHour.coerceIn(0, 23)
+        s.autoUpdateStartMinute = selectedStartMinute.coerceIn(0, 59)
+        s.autoUpdateIntervalWeeks = b.editAutoWeeks.text?.toString()?.toIntOrNull() ?: 2
+        s.manualReviewIntervalWeeks = b.editManualWeeks.text?.toString()?.toIntOrNull() ?: 4
         s.llmStaleDays = b.editLlmStaleDays.text?.toString()?.toIntOrNull() ?: 0
-        s.backupIntervalDays = b.editBackupDays.text?.toString()?.toIntOrNull() ?: 14
+        s.backupIntervalWeeks = b.editBackupWeeks.text?.toString()?.toIntOrNull() ?: 2
         s.backupKeepCount = b.editKeepCount.text?.toString()?.toIntOrNull() ?: 12
         s.backupIncludeLawndesk = b.switchIncludeLawndesk.isChecked
         s.launcherPackage = b.editLauncherPkg.text?.toString().orEmpty()
@@ -403,14 +457,14 @@ class SettingsFragment : Fragment() {
         s.socks5Username = b.editSocks5User.text?.toString().orEmpty()
         s.socks5Password = b.editSocks5Pass.text?.toString().orEmpty()
         // Sync clamped numeric fields back into UI
-        b.editAutoDays.setText(s.autoUpdateIntervalDays.toString())
-        b.editManualDays.setText(s.manualReviewIntervalDays.toString())
+        b.editAutoWeeks.setText(s.autoUpdateIntervalWeeks.toString())
+        b.editManualWeeks.setText(s.manualReviewIntervalWeeks.toString())
         b.editLlmStaleDays.setText(s.llmStaleDays.toString())
-        b.editBackupDays.setText(s.backupIntervalDays.toString())
+        b.editBackupWeeks.setText(s.backupIntervalWeeks.toString())
         b.editKeepCount.setText(s.backupKeepCount.toString())
         b.editReturnDelay.setText(s.autoReturnDelayMs.toString())
         b.editSocks5Port.setText(s.socks5Port.toString())
-        WorkScheduler.scheduleAll(app, s)
+        WorkScheduler.scheduleAll(app, s, forceReschedule = !silent)
         refreshSummary(app)
         if (!silent) toast("Настройки сохранены, расписание обновлено")
     }

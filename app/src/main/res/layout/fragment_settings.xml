@@ -496,6 +496,13 @@
             android:textSize="12.5sp" />
 
         <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchChargingOnly"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Запуск по расписанию только на зарядке"
+            android:textSize="12.5sp" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/switchManualNotify"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -513,6 +520,73 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:alpha="0.7"
+                    android:text="День недели запуска"
+                    android:textSize="10.5sp" />
+
+                <Spinner
+                    android:id="@+id/spinnerScheduleDay"
+                    android:layout_width="match_parent"
+                    android:layout_height="36dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:alpha="0.7"
+                    android:text="Время старта"
+                    android:textSize="10.5sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnScheduleTime"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="88dp"
+                    android:minHeight="0dp"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="0dp"
+                    android:text="03:00"
+                    android:textSize="13sp"
+                    app:cornerRadius="4dp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:alpha="0.62"
+            android:paddingHorizontal="2dp"
+            android:text="Если условия (зарядка/сеть) не выполнены: ожидание до 15 мин, затем отложка на сутки (макс. 3 раза), потом уведомление."
+            android:textSize="9.5sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
             android:orientation="horizontal">
 
             <com.google.android.material.textfield.TextInputLayout
@@ -520,14 +594,14 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:hint="Авто (дн.)"
+                android:hint="Авто (нед.)"
                 app:boxCornerRadiusTopStart="4dp"
                 app:boxCornerRadiusTopEnd="4dp"
                 app:boxCornerRadiusBottomStart="4dp"
                 app:boxCornerRadiusBottomEnd="4dp">
 
                 <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/editAutoDays"
+                    android:id="@+id/editAutoWeeks"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:inputType="number"
@@ -540,14 +614,14 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:hint="Ручн. (дн.)"
+                android:hint="Ручн. (нед.)"
                 app:boxCornerRadiusTopStart="4dp"
                 app:boxCornerRadiusTopEnd="4dp"
                 app:boxCornerRadiusBottomStart="4dp"
                 app:boxCornerRadiusBottomEnd="4dp">
 
                 <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/editManualDays"
+                    android:id="@+id/editManualWeeks"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:inputType="number"
@@ -560,14 +634,14 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:hint="Бэкап (дн.)"
+                android:hint="Бэкап (нед.)"
                 app:boxCornerRadiusTopStart="4dp"
                 app:boxCornerRadiusTopEnd="4dp"
                 app:boxCornerRadiusBottomStart="4dp"
                 app:boxCornerRadiusBottomEnd="4dp">
 
                 <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/editBackupDays"
+                    android:id="@+id/editBackupWeeks"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:inputType="number"
@@ -872,7 +946,7 @@
             android:id="@+id/switchDetailedLogging"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Подробный лог (хранится 14 дней)"
+            android:text="Подробный лог (хранится 3 мес., до 32 МБ)"
             android:textSize="12.5sp" />
 
         <TextView

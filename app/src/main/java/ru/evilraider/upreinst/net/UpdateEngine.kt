@@ -462,7 +462,7 @@ class UpdateEngine(
             }
         }
 
-        val resolvedStatus = updated.resolveStatus(now, settings.llmStaleDays)
+        val resolvedStatus = updated.resolveStatus(now, settings.effectiveLlmStaleDays(updated))
         AppLog.debug(
             "Check",
             "${updated.displayName} [${updated.sourceType.shortCode}/${updated.updatePolicy.name}]: " +
@@ -530,6 +530,22 @@ class UpdateEngine(
 
     companion object {
         private const val CHECK_PARALLELISM = 6
+
+        /**
+         * Serializes heavy sync/check/install/backup cycles so concurrent WorkManager tasks
+         * (e.g. AutoUpdateWorker and ManualReviewWorker due at the same time) never race on
+         * Root calls, network APIs, or DB writes.
+         */
+        private val cycleLock = java.util.concurrent.locks.ReentrantLock()
+
+        fun <T> withCycleLock(block: () -> T): T {
+            cycleLock.lock()
+            return try {
+                block()
+            } finally {
+                cycleLock.unlock()
+            }
+        }
 
         fun needsNetworkCheck(record: AppRecord): Boolean {
             if (record.updatePolicy == UpdatePolicy.FREEZE || record.isExcluded) return false
@@ -835,7 +851,7 @@ class UpdateEngine(
         }
     }
 
-    fun runAutoUpdateCycle(): AutoUpdateCycleResult {
+    fun runAutoUpdateCycle(): AutoUpdateCycleResult = withCycleLock {
         DeviceSyncManager(context, db).syncAll()
         val eligible = db.getAllRecords().filter { it.isEligibleForAutoInstall() }
         var installed = 0
@@ -847,7 +863,7 @@ class UpdateEngine(
             db.upsertAll(eligible.map { it.copy(lastError = msg) })
             eligible.forEach { failed.add(it.displayName to msg) }
             settings.lastAutoUpdateEpochMs = System.currentTimeMillis()
-            return AutoUpdateCycleResult(eligible.size, 0, failed)
+            return@withCycleLock AutoUpdateCycleResult(eligible.size, 0, failed)
         }
 
         // Parallel metadata check in one batch write, then sequential Root install
@@ -873,10 +889,10 @@ class UpdateEngine(
         }
         settings.lastAutoUpdateEpochMs = System.currentTimeMillis()
         AppLog.log("AutoUpdate", "checked=${eligible.size} installed=$installed failed=${failed.size}")
-        return AutoUpdateCycleResult(eligible.size, installed, failed)
+        AutoUpdateCycleResult(eligible.size, installed, failed)
     }
 
-    fun runManualReviewCycle(): List<AppRecord> {
+    fun runManualReviewCycle(): List<AppRecord> = withCycleLock {
         // Clear deferred flags for the new manual review cycle
         val deferredCleared = db.getAllRecords().filter { it.deferredUntilManualCycle }.map {
             it.copy(deferredUntilManualCycle = false, deferredAtEpochMs = 0L)
@@ -889,6 +905,6 @@ class UpdateEngine(
         val manualItems = db.getAllRecords().filter { it.shouldAppearInManualQueue() }
         settings.lastManualNotifyEpochMs = System.currentTimeMillis()
         AppLog.log("ManualCycle", "items=${manualItems.size}")
-        return manualItems
+        manualItems
     }
 }

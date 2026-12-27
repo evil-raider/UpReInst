@@ -16,13 +16,15 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * Persistent rotating logger with optional verbose (debug) mode and 14-day retention.
+ * Persistent rotating logger with optional verbose (debug) mode, 90-day (3-month) retention,
+ * and total size cap rotation.
  * Writes daily files to `filesDir/logs/upreinst_yyyy-MM-dd.log` and exports a ZIP bundle for sharing.
  */
 object AppLog {
     private const val MAX_MEMORY_LINES = 1500
-    private const val RETENTION_DAYS = 14L
+    internal const val RETENTION_DAYS = 90L
     private const val MAX_SINGLE_FILE_BYTES = 8L * 1024L * 1024L // 8 MB safety cap per day
+    internal const val MAX_TOTAL_LOG_BYTES = 32L * 1024L * 1024L // 32 MB total rotation cap
 
     private val fileLineFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")
     private val memLineFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM HH:mm:ss")
@@ -102,20 +104,56 @@ object AppLog {
             runCatching {
                 if (!dir.exists()) dir.mkdirs()
                 val f = File(dir, "upreinst_${date.format(dayFmt)}.log")
+                val isNewFile = !f.exists()
                 if (f.exists() && f.length() > MAX_SINGLE_FILE_BYTES) return
                 f.appendText(line, Charsets.UTF_8)
+                if (isNewFile) {
+                    pruneLogsInDir(dir, System.currentTimeMillis(), RETENTION_DAYS, MAX_TOTAL_LOG_BYTES)
+                }
             }
         }
     }
 
     fun pruneOldLogs() {
         val dir = logDir ?: return
-        val cutoff = System.currentTimeMillis() - RETENTION_DAYS * 86_400_000L
         synchronized(fileLock) {
-            dir.listFiles()?.forEach { f ->
-                if (f.isFile && f.name.endsWith(".log") && f.lastModified() < cutoff) {
-                    runCatching { f.delete() }
+            pruneLogsInDir(dir, System.currentTimeMillis(), RETENTION_DAYS, MAX_TOTAL_LOG_BYTES)
+        }
+    }
+
+    /**
+     * Deletes log files older than [retentionDays], then removes oldest files if total size
+     * exceeds [maxTotalBytes] (always keeping the newest file).
+     */
+    internal fun pruneLogsInDir(
+        dir: File,
+        nowMs: Long,
+        retentionDays: Long = RETENTION_DAYS,
+        maxTotalBytes: Long = MAX_TOTAL_LOG_BYTES
+    ) {
+        val cutoff = nowMs - retentionDays * 86_400_000L
+        val logFiles = dir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".log") }
+            ?.sortedBy { it.name }
+            .orEmpty()
+        val remaining = mutableListOf<File>()
+        for (f in logFiles) {
+            if (f.lastModified() < cutoff) {
+                runCatching { f.delete() }
+            } else {
+                remaining.add(f)
+            }
+        }
+        if (maxTotalBytes > 0L) {
+            var totalBytes = remaining.sumOf { it.length() }
+            var idx = 0
+            while (totalBytes > maxTotalBytes && idx < remaining.lastIndex) {
+                val oldest = remaining[idx]
+                val len = oldest.length()
+                if (runCatching { oldest.delete() }.getOrDefault(false)) {
+                    totalBytes -= len
                 }
+                idx++
             }
         }
     }
@@ -185,7 +223,7 @@ object AppLog {
             appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
             appendLine("ABIs: ${Build.SUPPORTED_ABIS.joinToString(", ")}")
             appendLine("Preferred ABI: ${settings.preferredAbi}")
-            appendLine("Detailed logging: ${settings.detailedLoggingEnabled}")
+            appendLine("Detailed logging: ${settings.detailedLoggingEnabled} (retention=${RETENTION_DAYS}d, cap=${MAX_TOTAL_LOG_BYTES / (1024 * 1024)}MB)")
             appendLine("SOCKS5 enabled: ${settings.socks5Enabled} (${settings.socks5Host}:${settings.socks5Port}, auth=${settings.socks5Username.isNotBlank()})")
             appendLine("4PDA cookie present: ${settings.fourPdaCookie.isNotBlank()}")
             appendLine("GitHub token present: ${settings.githubToken.isNotBlank()}")

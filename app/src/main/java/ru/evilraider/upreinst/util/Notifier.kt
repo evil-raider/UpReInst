@@ -18,6 +18,9 @@ object Notifier {
     private const val ID_AUTO_ERR = 1001
     private const val ID_MANUAL = 1002
     const val ID_QUEUE_FG = 1003
+    private const val ID_SKIP_AUTO = 1004
+    private const val ID_SKIP_MANUAL = 1005
+    private const val ID_SKIP_BACKUP = 1006
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -87,5 +90,38 @@ object Notifier {
             .setAutoCancel(true)
             .build()
         nm.notify(ID_MANUAL, notif)
+    }
+
+    fun notifyScheduleSkipped(
+        context: Context,
+        taskKey: String,
+        taskTitle: String,
+        missingConditions: String,
+        deferLimit: Int
+    ) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val notifId = when (taskKey) {
+            "auto_update" -> ID_SKIP_AUTO
+            "manual_review" -> ID_SKIP_MANUAL
+            "backup" -> ID_SKIP_BACKUP
+            else -> ID_SKIP_AUTO
+        }
+        val pi = PendingIntent.getActivity(
+            context, notifId, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val msg = "Не удалось выполнить «$taskTitle» после $deferLimit суточных переносов: $missingConditions. " +
+            "Следующий запуск — по расписанию."
+        val notif = NotificationCompat.Builder(context, CH_AUTO_ERRORS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("$taskTitle пропущено")
+            .setContentText("Причина: $missingConditions ($deferLimit переноса)")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(msg))
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(notifId, notif)
     }
 }

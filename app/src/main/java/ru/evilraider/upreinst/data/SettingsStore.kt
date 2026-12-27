@@ -23,27 +23,108 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(K_WIFI_ONLY, true)
         set(value) = prefs.edit().putBoolean(K_WIFI_ONLY, value).apply()
 
-    var autoUpdateIntervalDays: Int
-        get() = prefs.getInt(K_AUTO_UPDATE_DAYS, 14).coerceIn(1, 180)
-        set(value) = prefs.edit().putInt(K_AUTO_UPDATE_DAYS, value.coerceIn(1, 180)).apply()
+    var autoUpdateChargingOnly: Boolean
+        get() = prefs.getBoolean(K_AUTO_UPDATE_CHARGING_ONLY, false)
+        set(value) = prefs.edit().putBoolean(K_AUTO_UPDATE_CHARGING_ONLY, value).apply()
 
-    var manualReviewIntervalDays: Int
-        get() = prefs.getInt(K_MANUAL_REVIEW_DAYS, 30).coerceIn(1, 365)
-        set(value) = prefs.edit().putInt(K_MANUAL_REVIEW_DAYS, value.coerceIn(1, 365)).apply()
+    /** 0 = any day, 1..7 = Monday..Sunday (ISO / java.time.DayOfWeek.value). */
+    var autoUpdateDayOfWeek: Int
+        get() = prefs.getInt(K_AUTO_UPDATE_DAY_OF_WEEK, 0).coerceIn(0, 7)
+        set(value) = prefs.edit().putInt(K_AUTO_UPDATE_DAY_OF_WEEK, value.coerceIn(0, 7)).apply()
 
-    /** 0 = use autoUpdateIntervalDays (for AUTO) or manualReviewIntervalDays (for MANUAL). */
+    var autoUpdateStartHour: Int
+        get() = prefs.getInt(K_AUTO_UPDATE_START_HOUR, 3).coerceIn(0, 23)
+        set(value) = prefs.edit().putInt(K_AUTO_UPDATE_START_HOUR, value.coerceIn(0, 23)).apply()
+
+    var autoUpdateStartMinute: Int
+        get() = prefs.getInt(K_AUTO_UPDATE_START_MINUTE, 0).coerceIn(0, 59)
+        set(value) = prefs.edit().putInt(K_AUTO_UPDATE_START_MINUTE, value.coerceIn(0, 59)).apply()
+
+    var autoUpdateIntervalWeeks: Int
+        get() {
+            if (prefs.contains(K_AUTO_UPDATE_WEEKS)) {
+                return prefs.getInt(K_AUTO_UPDATE_WEEKS, 2).coerceIn(1, 26)
+            }
+            if (prefs.contains(K_AUTO_UPDATE_DAYS)) {
+                return daysToWeeks(prefs.getInt(K_AUTO_UPDATE_DAYS, 14), 1, 26)
+            }
+            return 2
+        }
+        set(value) = prefs.edit().putInt(K_AUTO_UPDATE_WEEKS, value.coerceIn(1, 26)).apply()
+
+    var manualReviewIntervalWeeks: Int
+        get() {
+            if (prefs.contains(K_MANUAL_REVIEW_WEEKS)) {
+                return prefs.getInt(K_MANUAL_REVIEW_WEEKS, 4).coerceIn(1, 52)
+            }
+            if (prefs.contains(K_MANUAL_REVIEW_DAYS)) {
+                return daysToWeeks(prefs.getInt(K_MANUAL_REVIEW_DAYS, 28), 1, 52)
+            }
+            return 4
+        }
+        set(value) = prefs.edit().putInt(K_MANUAL_REVIEW_WEEKS, value.coerceIn(1, 52)).apply()
+
+    /** 0 = use autoUpdateIntervalWeeks*7 (for AUTO) or manualReviewIntervalWeeks*7 (for MANUAL). */
     var llmStaleDays: Int
         get() = prefs.getInt(K_LLM_STALE_DAYS, 0).coerceIn(0, 365)
         set(value) = prefs.edit().putInt(K_LLM_STALE_DAYS, value.coerceIn(0, 365)).apply()
 
     fun effectiveLlmStaleDays(record: AppRecord): Int =
         if (llmStaleDays > 0) llmStaleDays
-        else if (record.updatePolicy == UpdatePolicy.AUTO) autoUpdateIntervalDays
-        else manualReviewIntervalDays
+        else if (record.updatePolicy == UpdatePolicy.AUTO) autoUpdateIntervalWeeks * 7
+        else manualReviewIntervalWeeks * 7
 
-    var backupIntervalDays: Int
-        get() = prefs.getInt(K_BACKUP_DAYS, 14).coerceIn(1, 180)
-        set(value) = prefs.edit().putInt(K_BACKUP_DAYS, value.coerceIn(1, 180)).apply()
+    var backupIntervalWeeks: Int
+        get() {
+            if (prefs.contains(K_BACKUP_WEEKS)) {
+                return prefs.getInt(K_BACKUP_WEEKS, 2).coerceIn(1, 26)
+            }
+            if (prefs.contains(K_BACKUP_DAYS)) {
+                return daysToWeeks(prefs.getInt(K_BACKUP_DAYS, 14), 1, 26)
+            }
+            return 2
+        }
+        set(value) = prefs.edit().putInt(K_BACKUP_WEEKS, value.coerceIn(1, 26)).apply()
+
+    var scheduleSignature: String
+        get() = prefs.getString(K_SCHEDULE_SIGNATURE, "").orEmpty()
+        set(value) = prefs.edit().putString(K_SCHEDULE_SIGNATURE, value).apply()
+
+    fun currentScheduleSignature(): String = listOf(
+        autoUpdateEnabled,
+        wifiOnlyAutoUpdate,
+        autoUpdateChargingOnly,
+        autoUpdateDayOfWeek,
+        autoUpdateStartHour,
+        autoUpdateStartMinute,
+        autoUpdateIntervalWeeks,
+        manualReviewNotifyEnabled,
+        manualReviewIntervalWeeks,
+        autoBackupEnabled,
+        backupIntervalWeeks,
+        isDriveConnected()
+    ).joinToString("|")
+
+    fun getGraceStartedAtMs(taskKey: String): Long =
+        prefs.getLong("${K_GRACE_PREFIX}$taskKey", 0L)
+
+    fun setGraceStartedAtMs(taskKey: String, epochMs: Long) {
+        prefs.edit().putLong("${K_GRACE_PREFIX}$taskKey", epochMs).apply()
+    }
+
+    fun getDeferCount(taskKey: String): Int =
+        prefs.getInt("${K_DEFER_PREFIX}$taskKey", 0).coerceAtLeast(0)
+
+    fun setDeferCount(taskKey: String, count: Int) {
+        prefs.edit().putInt("${K_DEFER_PREFIX}$taskKey", count.coerceAtLeast(0)).apply()
+    }
+
+    fun clearRetryState(taskKey: String) {
+        prefs.edit()
+            .remove("${K_GRACE_PREFIX}$taskKey")
+            .remove("${K_DEFER_PREFIX}$taskKey")
+            .apply()
+    }
 
     var backupKeepCount: Int
         get() = prefs.getInt(K_BACKUP_KEEP_COUNT, 12).coerceIn(1, 100)
@@ -170,10 +251,14 @@ class SettingsStore(context: Context) {
         put("manualReviewNotifyEnabled", manualReviewNotifyEnabled)
         put("autoBackupEnabled", autoBackupEnabled)
         put("wifiOnlyAutoUpdate", wifiOnlyAutoUpdate)
-        put("autoUpdateIntervalDays", autoUpdateIntervalDays)
-        put("manualReviewIntervalDays", manualReviewIntervalDays)
+        put("autoUpdateChargingOnly", autoUpdateChargingOnly)
+        put("autoUpdateDayOfWeek", autoUpdateDayOfWeek)
+        put("autoUpdateStartHour", autoUpdateStartHour)
+        put("autoUpdateStartMinute", autoUpdateStartMinute)
+        put("autoUpdateIntervalWeeks", autoUpdateIntervalWeeks)
+        put("manualReviewIntervalWeeks", manualReviewIntervalWeeks)
         put("llmStaleDays", llmStaleDays)
-        put("backupIntervalDays", backupIntervalDays)
+        put("backupIntervalWeeks", backupIntervalWeeks)
         put("backupKeepCount", backupKeepCount)
         put("backupIncludeLawndesk", backupIncludeLawndesk)
         put("launcherPackage", launcherPackage)
@@ -193,10 +278,23 @@ class SettingsStore(context: Context) {
         if (obj.has("manualReviewNotifyEnabled")) manualReviewNotifyEnabled = obj.optBoolean("manualReviewNotifyEnabled", true)
         if (obj.has("autoBackupEnabled")) autoBackupEnabled = obj.optBoolean("autoBackupEnabled", true)
         if (obj.has("wifiOnlyAutoUpdate")) wifiOnlyAutoUpdate = obj.optBoolean("wifiOnlyAutoUpdate", true)
-        if (obj.has("autoUpdateIntervalDays")) autoUpdateIntervalDays = obj.optInt("autoUpdateIntervalDays", 14)
-        if (obj.has("manualReviewIntervalDays")) manualReviewIntervalDays = obj.optInt("manualReviewIntervalDays", 30)
+        if (obj.has("autoUpdateChargingOnly")) autoUpdateChargingOnly = obj.optBoolean("autoUpdateChargingOnly", false)
+        if (obj.has("autoUpdateDayOfWeek")) autoUpdateDayOfWeek = obj.optInt("autoUpdateDayOfWeek", 0)
+        if (obj.has("autoUpdateStartHour")) autoUpdateStartHour = obj.optInt("autoUpdateStartHour", 3)
+        if (obj.has("autoUpdateStartMinute")) autoUpdateStartMinute = obj.optInt("autoUpdateStartMinute", 0)
+        when {
+            obj.has("autoUpdateIntervalWeeks") -> autoUpdateIntervalWeeks = obj.optInt("autoUpdateIntervalWeeks", 2)
+            obj.has("autoUpdateIntervalDays") -> autoUpdateIntervalWeeks = daysToWeeks(obj.optInt("autoUpdateIntervalDays", 14), 1, 26)
+        }
+        when {
+            obj.has("manualReviewIntervalWeeks") -> manualReviewIntervalWeeks = obj.optInt("manualReviewIntervalWeeks", 4)
+            obj.has("manualReviewIntervalDays") -> manualReviewIntervalWeeks = daysToWeeks(obj.optInt("manualReviewIntervalDays", 28), 1, 52)
+        }
         if (obj.has("llmStaleDays")) llmStaleDays = obj.optInt("llmStaleDays", 0)
-        if (obj.has("backupIntervalDays")) backupIntervalDays = obj.optInt("backupIntervalDays", 14)
+        when {
+            obj.has("backupIntervalWeeks") -> backupIntervalWeeks = obj.optInt("backupIntervalWeeks", 2)
+            obj.has("backupIntervalDays") -> backupIntervalWeeks = daysToWeeks(obj.optInt("backupIntervalDays", 14), 1, 26)
+        }
         if (obj.has("backupKeepCount")) backupKeepCount = obj.optInt("backupKeepCount", 12)
         if (obj.has("backupIncludeLawndesk")) backupIncludeLawndesk = obj.optBoolean("backupIncludeLawndesk", true)
         if (obj.has("launcherPackage")) launcherPackage = obj.optString("launcherPackage", "net.ohrz.lawndesk")
@@ -223,10 +321,20 @@ class SettingsStore(context: Context) {
         private const val K_MANUAL_NOTIFY_ENABLED = "manual_notify_enabled"
         private const val K_AUTO_BACKUP_ENABLED = "auto_backup_enabled"
         private const val K_WIFI_ONLY = "wifi_only"
+        private const val K_AUTO_UPDATE_CHARGING_ONLY = "auto_update_charging_only"
+        private const val K_AUTO_UPDATE_DAY_OF_WEEK = "auto_update_day_of_week"
+        private const val K_AUTO_UPDATE_START_HOUR = "auto_update_start_hour"
+        private const val K_AUTO_UPDATE_START_MINUTE = "auto_update_start_minute"
+        private const val K_AUTO_UPDATE_WEEKS = "auto_update_weeks"
         private const val K_AUTO_UPDATE_DAYS = "auto_update_days"
+        private const val K_MANUAL_REVIEW_WEEKS = "manual_review_weeks"
         private const val K_MANUAL_REVIEW_DAYS = "manual_review_days"
         private const val K_LLM_STALE_DAYS = "llm_stale_days"
+        private const val K_BACKUP_WEEKS = "backup_weeks"
         private const val K_BACKUP_DAYS = "backup_days"
+        private const val K_SCHEDULE_SIGNATURE = "schedule_signature"
+        private const val K_GRACE_PREFIX = "sched_grace_"
+        private const val K_DEFER_PREFIX = "sched_defer_"
         private const val K_BACKUP_KEEP_COUNT = "backup_keep_count"
         private const val K_BACKUP_LAWNDESK = "backup_lawndesk"
         private const val K_LAUNCHER_PKG = "launcher_pkg"
@@ -252,5 +360,8 @@ class SettingsStore(context: Context) {
         private const val K_DRIVE_FOLDER_ID = "drive_folder_id"
         private const val K_DRIVE_EMAIL = "drive_email"
         private const val K_SEED_INIT = "seed_initialized"
+
+        internal fun daysToWeeks(days: Int, minWeeks: Int, maxWeeks: Int): Int =
+            ((days.coerceAtLeast(1) + 3) / 7).coerceIn(minWeeks, maxWeeks)
     }
 }

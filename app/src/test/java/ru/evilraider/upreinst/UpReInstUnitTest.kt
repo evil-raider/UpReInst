@@ -845,4 +845,114 @@ class UpReInstUnitTest {
         assertEquals(987654L, sberInfo?.appId)
         assertEquals("17.16.0", sberInfo?.versionName)
     }
+
+    @Test
+    fun scheduleDelayRetryPolicyAndLogRotationWork() {
+        // 1. Legacy days -> weeks migration
+        assertEquals(1, ru.evilraider.upreinst.data.SettingsStore.daysToWeeks(1, 1, 26))
+        assertEquals(1, ru.evilraider.upreinst.data.SettingsStore.daysToWeeks(7, 1, 26))
+        assertEquals(2, ru.evilraider.upreinst.data.SettingsStore.daysToWeeks(14, 1, 26))
+        assertEquals(4, ru.evilraider.upreinst.data.SettingsStore.daysToWeeks(28, 1, 52))
+        assertEquals(4, ru.evilraider.upreinst.data.SettingsStore.daysToWeeks(30, 1, 52))
+
+        // 2. Initial delay calculation (UTC, Sunday = 2026-12-27)
+        val utc = java.time.ZoneId.of("UTC")
+        val sun0200 = java.time.ZonedDateTime.of(2026, 12, 27, 2, 0, 0, 0, utc).toInstant().toEpochMilli()
+        val sun0400 = java.time.ZonedDateTime.of(2026, 12, 27, 4, 0, 0, 0, utc).toInstant().toEpochMilli()
+
+        // Same day in 1 hour (Sun 03:00)
+        assertEquals(
+            60L * 60_000L,
+            ru.evilraider.upreinst.work.WorkScheduler.computeInitialDelayMs(
+                nowMs = sun0200, dayOfWeek = 7, startHour = 3, startMinute = 0, offsetMinutes = 0, zoneId = utc
+            )
+        )
+        // Stagger ordering: Auto (+0m) < Manual (+1m) < Backup (+2m)
+        val dAuto = ru.evilraider.upreinst.work.WorkScheduler.computeInitialDelayMs(sun0200, 7, 3, 0, 0, utc)
+        val dManual = ru.evilraider.upreinst.work.WorkScheduler.computeInitialDelayMs(sun0200, 7, 3, 0, 1, utc)
+        val dBackup = ru.evilraider.upreinst.work.WorkScheduler.computeInitialDelayMs(sun0200, 7, 3, 0, 2, utc)
+        assertEquals(60_000L, dManual - dAuto)
+        assertEquals(60_000L, dBackup - dManual)
+
+        // Midnight crossing stagger: Sun 23:58 -> Sun 23:59 + 1m = Mon 00:00 (2m away, not next week)
+        val sun2358 = java.time.ZonedDateTime.of(2026, 12, 27, 23, 58, 0, 0, utc).toInstant().toEpochMilli()
+        assertEquals(
+            2L * 60_000L,
+            ru.evilraider.upreinst.work.WorkScheduler.computeInitialDelayMs(sun2358, 7, 23, 59, 1, utc)
+        )
+
+        // Already passed Sun 03:00 -> next Sunday (6d 23h)
+        assertEquals(
+            (7L * 24L - 1L) * 60L * 60_000L,
+            ru.evilraider.upreinst.work.WorkScheduler.computeInitialDelayMs(
+                nowMs = sun0400, dayOfWeek = 7, startHour = 3, startMinute = 0, offsetMinutes = 0, zoneId = utc
+            )
+        )
+        // Any day (0), already passed 03:00 -> tomorrow 03:00 (23h)
+        assertEquals(
+            23L * 60L * 60_000L,
+            ru.evilraider.upreinst.work.WorkScheduler.computeInitialDelayMs(
+                nowMs = sun0400, dayOfWeek = 0, startHour = 3, startMinute = 0, offsetMinutes = 0, zoneId = utc
+            )
+        )
+
+        // 3. 15-minute grace window + max 3 daily deferrals + give up notification
+        val t0 = 1_800_000_000_000L
+        val r0 = ru.evilraider.upreinst.work.WorkScheduler.evaluateRetryDecision(t0, graceStartedAtMs = 0L, deferCount = 0)
+        assertTrue(r0 is ru.evilraider.upreinst.work.RetryDecision.WaitInGrace)
+        assertEquals(5L * 60_000L, (r0 as ru.evilraider.upreinst.work.RetryDecision.WaitInGrace).delayMs)
+        assertEquals(t0, r0.graceStartedAtMs)
+
+        val r12 = ru.evilraider.upreinst.work.WorkScheduler.evaluateRetryDecision(t0 + 12L * 60_000L, graceStartedAtMs = t0, deferCount = 0)
+        assertTrue(r12 is ru.evilraider.upreinst.work.RetryDecision.WaitInGrace)
+        assertEquals(3L * 60_000L, (r12 as ru.evilraider.upreinst.work.RetryDecision.WaitInGrace).delayMs)
+
+        val d1 = ru.evilraider.upreinst.work.WorkScheduler.evaluateRetryDecision(t0 + 15L * 60_000L, graceStartedAtMs = t0, deferCount = 0)
+        assertTrue(d1 is ru.evilraider.upreinst.work.RetryDecision.DeferDay)
+        assertEquals(1, (d1 as ru.evilraider.upreinst.work.RetryDecision.DeferDay).nextDeferCount)
+        assertEquals((24L * 60L - 15L) * 60_000L, d1.delayMs)
+
+        val d3 = ru.evilraider.upreinst.work.WorkScheduler.evaluateRetryDecision(t0 + 15L * 60_000L, graceStartedAtMs = t0, deferCount = 2)
+        assertTrue(d3 is ru.evilraider.upreinst.work.RetryDecision.DeferDay)
+        assertEquals(3, (d3 as ru.evilraider.upreinst.work.RetryDecision.DeferDay).nextDeferCount)
+
+        val giveUp = ru.evilraider.upreinst.work.WorkScheduler.evaluateRetryDecision(t0 + 15L * 60_000L, graceStartedAtMs = t0, deferCount = 3)
+        assertTrue(giveUp is ru.evilraider.upreinst.work.RetryDecision.GiveUp)
+        assertEquals(3, (giveUp as ru.evilraider.upreinst.work.RetryDecision.GiveUp).deferLimit)
+
+        // 4. 90-day log retention and total size rotation
+        assertEquals(90L, ru.evilraider.upreinst.util.AppLog.RETENTION_DAYS)
+        val tmpDir = java.nio.file.Files.createTempDirectory("upreinst_logs_test").toFile()
+        try {
+            val dayMs = 86_400_000L
+            val fOld = java.io.File(tmpDir, "upreinst_2026-09-01.log").apply {
+                writeBytes(ByteArray(100))
+                setLastModified(t0 - 91L * dayMs)
+            }
+            val fMid1 = java.io.File(tmpDir, "upreinst_2026-10-01.log").apply {
+                writeBytes(ByteArray(100))
+                setLastModified(t0 - 80L * dayMs)
+            }
+            val fMid2 = java.io.File(tmpDir, "upreinst_2026-11-01.log").apply {
+                writeBytes(ByteArray(100))
+                setLastModified(t0 - 50L * dayMs)
+            }
+            val fNew = java.io.File(tmpDir, "upreinst_2026-12-27.log").apply {
+                writeBytes(ByteArray(100))
+                setLastModified(t0)
+            }
+            ru.evilraider.upreinst.util.AppLog.pruneLogsInDir(
+                dir = tmpDir,
+                nowMs = t0,
+                retentionDays = 90L,
+                maxTotalBytes = 250L
+            )
+            assertFalse("91-day-old file must be pruned", fOld.exists())
+            assertFalse("oldest file exceeding 250B cap must be rotated out", fMid1.exists())
+            assertTrue("newer file within cap must remain", fMid2.exists())
+            assertTrue("newest file must always remain", fNew.exists())
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }
