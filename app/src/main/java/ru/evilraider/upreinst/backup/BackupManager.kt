@@ -42,39 +42,50 @@ class BackupManager(
     fun createBackup(uploadToDrive: Boolean = true): Result<BackupResult> = runCatching {
         val stamp = tsFormat.format(Date())
         val zipFile = File(backupDir, "upreinst_$stamp.zip")
+        val tmpZip = File(backupDir, ".upreinst_$stamp.zip.tmp")
         val tmpLauncherTar = File(context.cacheDir, "lawndesk_$stamp.tar.gz")
         var includesLawndesk = false
         var lawndeskError: String? = null
 
-        if (settings.backupIncludeLawndesk) {
-            val lRes = RootShell.backupLauncherData(settings.launcherPackage, tmpLauncherTar)
-            if (lRes.isSuccess && tmpLauncherTar.exists()) {
-                includesLawndesk = true
-            } else {
-                lawndeskError = lRes.exceptionOrNull()?.message
-                AppLog.log("Backup", "Lawndesk skipped: $lawndeskError")
+        try {
+            if (settings.backupIncludeLawndesk) {
+                val lRes = RootShell.backupLauncherData(settings.launcherPackage, tmpLauncherTar)
+                if (lRes.isSuccess && tmpLauncherTar.exists()) {
+                    includesLawndesk = true
+                } else {
+                    lawndeskError = lRes.exceptionOrNull()?.message
+                    AppLog.log("Backup", "Lawndesk skipped: $lawndeskError")
+                }
             }
-        }
 
-        val manifest = JSONObject().apply {
-            put("app", "UpReInst")
-            put("schemaVersion", 1)
-            put("createdAtEpochMs", System.currentTimeMillis())
-            put("launcherPackage", settings.launcherPackage)
-            put("includesLawndesk", includesLawndesk)
-        }
-
-        ZipOutputStream(zipFile.outputStream().buffered()).use { zos ->
-            putTextEntry(zos, "manifest.json", manifest.toString(2))
-            putTextEntry(zos, "records.json", db.exportRecordsJson().toString(2))
-            putTextEntry(zos, "settings.json", settings.exportToJson().toString(2))
-            if (includesLawndesk) {
-                zos.putNextEntry(ZipEntry("lawndesk.tar.gz"))
-                tmpLauncherTar.inputStream().use { it.copyTo(zos) }
-                zos.closeEntry()
+            val manifest = JSONObject().apply {
+                put("app", "UpReInst")
+                put("schemaVersion", 1)
+                put("createdAtEpochMs", System.currentTimeMillis())
+                put("launcherPackage", settings.launcherPackage)
+                put("includesLawndesk", includesLawndesk)
             }
+
+            ZipOutputStream(tmpZip.outputStream().buffered()).use { zos ->
+                putTextEntry(zos, "manifest.json", manifest.toString(2))
+                putTextEntry(zos, "records.json", db.exportRecordsJson().toString(2))
+                putTextEntry(zos, "settings.json", settings.exportToJson().toString(2))
+                if (includesLawndesk) {
+                    zos.putNextEntry(ZipEntry("lawndesk.tar.gz"))
+                    tmpLauncherTar.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                }
+            }
+            if (!tmpZip.renameTo(zipFile)) {
+                tmpZip.copyTo(zipFile, overwrite = true)
+                tmpZip.delete()
+            }
+        } catch (e: Throwable) {
+            runCatching { tmpZip.delete() }
+            throw e
+        } finally {
+            runCatching { tmpLauncherTar.delete() }
         }
-        tmpLauncherTar.delete()
 
         // Rotate local backups to keep newest N (default 12)
         val keep = settings.backupKeepCount
@@ -126,15 +137,18 @@ class BackupManager(
                 val lEntry = zf.getEntry("lawndesk.tar.gz")
                 if (lEntry != null) {
                     val tmpTar = File(context.cacheDir, "restore_lawndesk_${System.currentTimeMillis()}.tar.gz")
-                    zf.getInputStream(lEntry).use { input ->
-                        tmpTar.outputStream().use { out -> input.copyTo(out) }
-                    }
-                    val res = RootShell.restoreLauncherData(settings.launcherPackage, tmpTar)
-                    tmpTar.delete()
-                    if (res.isSuccess) {
-                        lawndeskStatus = "восстановлен (${settings.launcherPackage})"
-                    } else {
-                        lawndeskStatus = "ошибка: ${res.exceptionOrNull()?.message}"
+                    try {
+                        zf.getInputStream(lEntry).use { input ->
+                            tmpTar.outputStream().use { out -> input.copyTo(out) }
+                        }
+                        val res = RootShell.restoreLauncherData(settings.launcherPackage, tmpTar)
+                        lawndeskStatus = if (res.isSuccess) {
+                            "восстановлен (${settings.launcherPackage})"
+                        } else {
+                            "ошибка: ${res.exceptionOrNull()?.message}"
+                        }
+                    } finally {
+                        runCatching { tmpTar.delete() }
                     }
                 } else {
                     lawndeskStatus = "в архиве нет данных лаунчера"

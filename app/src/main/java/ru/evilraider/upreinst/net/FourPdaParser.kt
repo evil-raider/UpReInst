@@ -457,11 +457,17 @@ object FourPdaParser {
         }
 
         // 6) ABI / SDK compatibility
-        val wantArm64 = preferredAbi.equals("arm64-v8a", true) || preferredAbi.equals("arm64", true) ||
-            preferredAbi.equals("auto", true)
-        val wantArm32 = preferredAbi.equals("armeabi-v7a", true) || preferredAbi.equals("arm32", true)
-        val wantX64 = preferredAbi.equals("x86_64", true) || preferredAbi.equals("x64", true)
-        val wantX86 = preferredAbi.equals("x86", true)
+        val effectiveAbi = if (preferredAbi.equals("auto", true) || preferredAbi.isBlank()) {
+            runCatching { android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty() }
+                .getOrDefault("arm64-v8a")
+                .ifBlank { "arm64-v8a" }
+        } else {
+            preferredAbi
+        }.lowercase()
+        val wantArm64 = effectiveAbi in setOf("arm64-v8a", "arm64", "armv8", "aarch64")
+        val wantArm32 = effectiveAbi in setOf("armeabi-v7a", "armeabi", "arm32", "armv7")
+        val wantX64 = effectiveAbi in setOf("x86_64", "x64", "amd64")
+        val wantX86 = effectiveAbi == "x86"
 
         val hasArm64 = ARM64_REGEX.containsMatchIn(abiTarget)
         val hasArm32 = ARM32_REGEX.containsMatchIn(abiTarget)
@@ -506,23 +512,28 @@ object FourPdaParser {
         return score to matchedPattern
     }
 
+    /** Strictly transitive descending comparator (best candidate first). */
+    val candidateDescComparator: Comparator<FourPdaCandidate> = Comparator { a, b ->
+        val sc = b.score.compareTo(a.score)
+        if (sc != 0) return@Comparator sc
+        val aHasVer = a.version.isNotBlank()
+        val bHasVer = b.version.isNotBlank()
+        if (aHasVer != bHasVer) return@Comparator bHasVer.compareTo(aHasVer)
+        if (aHasVer && bHasVer) {
+            val vc = VersionComparator.compare(b.version, a.version)
+            if (vc != 0) return@Comparator vc
+        }
+        b.postId.compareTo(a.postId)
+    }
+
     fun selectTopCandidates(
         headerAll: List<FourPdaCandidate>,
         recentAll: List<FourPdaCandidate>,
         maxHeader: Int = 5,
         maxRecent: Int = 5
     ): Pair<List<FourPdaCandidate>, List<FourPdaCandidate>> {
-        val comparator = Comparator<FourPdaCandidate> { a, b ->
-            val sc = b.score.compareTo(a.score)
-            if (sc != 0) return@Comparator sc
-            if (a.version.isNotBlank() && b.version.isNotBlank()) {
-                val vc = VersionComparator.compare(b.version, a.version)
-                if (vc != 0) return@Comparator vc
-            }
-            b.postId.compareTo(a.postId)
-        }
-        return headerAll.sortedWith(comparator).take(maxHeader) to
-            recentAll.sortedWith(comparator).take(maxRecent)
+        return headerAll.sortedWith(candidateDescComparator).take(maxHeader) to
+            recentAll.sortedWith(candidateDescComparator).take(maxRecent)
     }
 
     private fun dedupCandidates(list: List<FourPdaCandidate>): List<FourPdaCandidate> {
@@ -595,8 +606,36 @@ object FourPdaParser {
         }
     }
 
-    private fun decodeFileName(raw: String): String =
-        runCatching { URLDecoder.decode(raw, "windows-1251") }.getOrDefault(raw)
+    private fun decodeFileName(raw: String): String {
+        if (!raw.contains('%')) return raw
+        val safePlus = raw.replace("+", "%2B")
+        val bytes = runCatching {
+            val out = java.io.ByteArrayOutputStream(safePlus.length)
+            var i = 0
+            while (i < safePlus.length) {
+                if (safePlus[i] == '%' && i + 2 < safePlus.length) {
+                    val hex = safePlus.substring(i + 1, i + 3).toIntOrNull(16)
+                    if (hex != null) {
+                        out.write(hex)
+                        i += 3
+                        continue
+                    }
+                }
+                out.write(safePlus[i].code)
+                i++
+            }
+            out.toByteArray()
+        }.getOrNull() ?: return runCatching { URLDecoder.decode(safePlus, "windows-1251") }.getOrDefault(raw)
+
+        val utf8 = runCatching {
+            val dec = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+            dec.decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+        }.getOrNull()
+        if (utf8 != null) return utf8
+        return runCatching { String(bytes, java.nio.charset.Charset.forName("windows-1251")) }.getOrDefault(raw)
+    }
 
     private val NUMERIC_ENTITY_REGEX = Regex("""&#(\d+);|&#x([0-9a-fA-F]+);""")
 

@@ -64,10 +64,16 @@ class SourceCaptureActivity : AppCompatActivity() {
         val app = application as UpReInstApp
         val recordId = intent.getStringExtra(EXTRA_RECORD_ID).orEmpty()
         targetRecord = recordId.takeIf { it.isNotBlank() }?.let { app.db.getById(it) }
-        val startUrl = intent.getStringExtra(EXTRA_URL)
+        val rawStartUrl = (intent.getStringExtra(EXTRA_URL)
             ?.takeIf { it.isNotBlank() }
             ?: targetRecord?.effectiveOpenUrl()
-            ?: "https://4pda.to/forum/"
+            ?: "https://4pda.to/forum/").trim()
+        val startUrl = when {
+            rawStartUrl.startsWith("http://", ignoreCase = true) ||
+                rawStartUrl.startsWith("https://", ignoreCase = true) -> rawStartUrl
+            rawStartUrl.contains("://") -> "https://4pda.to/forum/"
+            else -> "https://$rawStartUrl"
+        }
 
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
@@ -76,6 +82,7 @@ class SourceCaptureActivity : AppCompatActivity() {
         b.captureWebView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
+            allowFileAccess = false
             builtInZoomControls = true
             displayZoomControls = false
             loadWithOverviewMode = true
@@ -83,6 +90,7 @@ class SourceCaptureActivity : AppCompatActivity() {
         }
         b.captureWebView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (isFinishing || isDestroyed) return
                 b.captureProgress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
                 b.captureProgress.progress = newProgress
             }
@@ -90,10 +98,11 @@ class SourceCaptureActivity : AppCompatActivity() {
         b.captureWebView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val url = request?.url?.toString().orEmpty()
-                return !(url.startsWith("http://") || url.startsWith("https://"))
+                return !(url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
+                if (isFinishing || isDestroyed) return
                 b.captureUrl.text = url.orEmpty()
             }
         }
@@ -125,16 +134,19 @@ class SourceCaptureActivity : AppCompatActivity() {
         Toast.makeText(this, "Сохраняю DOM и формирую ZIP…", Toast.LENGTH_SHORT).show()
 
         // Also persist refreshed 4PDA cookie if user browsed while logged in
-        if (currentUrl.contains("4pda.to", ignoreCase = true)) {
+        if (ru.evilraider.upreinst.net.SourceClients.urlHostMatches(currentUrl, "4pda.to")) {
             runCatching {
                 val cm = CookieManager.getInstance()
                 cm.flush()
                 val cookie = cm.getCookie("https://4pda.to/forum/index.php").orEmpty()
-                if (cookie.isNotBlank()) app.settings.fourPdaCookie = cookie
+                if (cookie.contains("member_id=", ignoreCase = true) && cookie.contains("pass_hash=", ignoreCase = true)) {
+                    app.settings.fourPdaCookie = cookie
+                }
             }
         }
 
         b.captureWebView.evaluateJavascript("document.documentElement.outerHTML") { rawJson ->
+            if (isFinishing || isDestroyed) return@evaluateJavascript
             val html = runCatching {
                 if (rawJson.isNullOrBlank() || rawJson == "null") ""
                 else (JSONTokener(rawJson).nextValue() as? String).orEmpty()
@@ -163,6 +175,7 @@ class SourceCaptureActivity : AppCompatActivity() {
                         RulePackManager.exportSampleArchive(rec, currentUrl, pageTitle, html, outFile)
                     }
                 }
+                if (isFinishing || isDestroyed) return@launch
                 b.btnSaveSnapshot.isEnabled = true
                 res.onSuccess { zipFile ->
                     shareZip(zipFile)
@@ -174,19 +187,35 @@ class SourceCaptureActivity : AppCompatActivity() {
     }
 
     private fun shareZip(zipFile: File) {
-        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", zipFile)
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/zip"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, zipFile.name)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", zipFile)
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/zip"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, zipFile.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(shareIntent, "Отправить снимок (${zipFile.length() / 1024} KB)"))
+        }.onFailure { err ->
+            Toast.makeText(this, "Не удалось поделиться: ${err.message}", Toast.LENGTH_LONG).show()
         }
-        startActivity(Intent.createChooser(shareIntent, "Отправить снимок (${zipFile.length() / 1024} KB)"))
+    }
+
+    override fun onPause() {
+        super.onPause()
+        b.captureWebView.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        b.captureWebView.onResume()
     }
 
     override fun onDestroy() {
         runCatching {
             b.captureWebView.stopLoading()
+            b.captureWebView.webChromeClient = null
+            b.captureWebView.webViewClient = WebViewClient()
             (b.captureWebView.parent as? android.view.ViewGroup)?.removeView(b.captureWebView)
             b.captureWebView.destroy()
         }

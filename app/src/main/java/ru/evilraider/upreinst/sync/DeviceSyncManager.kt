@@ -39,8 +39,14 @@ class DeviceSyncManager(
             .filter { it.packageOrModuleId.isNotBlank() && it.entryType != EntryType.KERNELSU_MODULE }
             .associateBy { it.packageOrModuleId.lowercase() }
             .toMutableMap()
+        val installedApps = getInstalledUserApps(pm)
+        val installedPkgSetLower = installedApps.map { it.packageName.lowercase() }.toSet()
         val unmatchedSeedsByName = allRecords
-            .filter { it.id.startsWith("seed:") && it.entryType != EntryType.KERNELSU_MODULE }
+            .filter {
+                it.id.startsWith("seed:") &&
+                    it.entryType != EntryType.KERNELSU_MODULE &&
+                    it.packageOrModuleId.lowercase() !in installedPkgSetLower
+            }
             .associateBy { it.displayName.lowercase().replace(LABEL_CLEAN_REGEX, "") }
             .toMutableMap()
         val existingByMod = allRecords
@@ -48,7 +54,6 @@ class DeviceSyncManager(
             .associateBy { it.packageOrModuleId }
             .toMutableMap()
 
-        val installedApps = getInstalledUserApps(pm)
         val playAutoUpdateOffMap = RootShell.readGooglePlayAutoUpdateDisabled(context.cacheDir)
             .onFailure { AppLog.log("GPlay", "auto-update probe skipped: ${it.message}") }
             .getOrDefault(emptyMap())
@@ -58,7 +63,7 @@ class DeviceSyncManager(
         var updated = 0
         var notInstalled = 0
         var syncedModules = 0
-        val toUpsert = mutableListOf<AppRecord>()
+        val toUpsert = LinkedHashMap<String, AppRecord>()
 
         for (pkgInfo in installedApps) {
             val pkg = pkgInfo.packageName
@@ -69,7 +74,6 @@ class DeviceSyncManager(
             val verName = pkgInfo.versionName.orEmpty()
             val verCode = getVersionCode(pkgInfo)
             val pkgLastUpdateMs = pkgInfo.lastUpdateTime
-            val certSha = ApkInspector.getInstalledCertSha256(pm, pkg)
             val detectedSource = detectInstallerSource(pm, pkg)
             val playAutoOff = playAutoUpdateOffMap[pkg]
             val directMatch = existingByPkg[pkg] ?: existingByPkgLower[pkg.lowercase()]
@@ -80,6 +84,11 @@ class DeviceSyncManager(
                 }?.value
             } else null
             val existing = directMatch ?: seedMatch
+            val needCert = existing == null ||
+                existing.installedCertSha256.isBlank() ||
+                existing.installedVersionCode != verCode ||
+                existing.installedUpdatedAtEpochMs != pkgLastUpdateMs
+            val certSha = if (needCert) ApkInspector.getInstalledCertSha256(pm, pkg) else existing!!.installedCertSha256
             if (seedMatch != null) {
                 // Rebind seeded record to the real installed package and remove any duplicate auto-added ghost
                 unmatchedSeedsByName.values.remove(seedMatch)
@@ -151,7 +160,7 @@ class DeviceSyncManager(
                         manualReason = if (existing.isExcluded || resolvedUnknown || existing.manualReason == "Не установлено") "" else existing.manualReason,
                         lastUpdatedAtEpochMs = System.currentTimeMillis()
                     )
-                    toUpsert.add(rec)
+                    toUpsert[rec.id] = rec
                     updated++
                 }
             } else {
@@ -182,7 +191,7 @@ class DeviceSyncManager(
                     addedAtEpochMs = System.currentTimeMillis(),
                     lastUpdatedAtEpochMs = System.currentTimeMillis()
                 )
-                toUpsert.add(newRec)
+                toUpsert[newRec.id] = newRec
                 added++
             }
         }
@@ -195,25 +204,23 @@ class DeviceSyncManager(
                 val verName = info.versionName.orEmpty()
                 val verCode = getVersionCode(info)
                 if (existing.installState != InstallState.INSTALLED || existing.installedVersion != verName) {
-                    toUpsert.add(
-                        existing.copy(
-                            installedVersion = verName,
-                            installedVersionCode = verCode,
-                            installState = InstallState.INSTALLED,
-                            manualReason = if (existing.manualReason == "Не установлено") "" else existing.manualReason
-                        )
+                    val rec = existing.copy(
+                        installedVersion = verName,
+                        installedVersionCode = verCode,
+                        installState = InstallState.INSTALLED,
+                        manualReason = if (existing.manualReason == "Не установлено") "" else existing.manualReason
                     )
+                    toUpsert[rec.id] = rec
                     updated++
                 }
             } else if (existing.installState != InstallState.NOT_INSTALLED) {
-                toUpsert.add(
-                    existing.copy(
-                        installState = InstallState.NOT_INSTALLED,
-                        needsManualReview = if (existing.isExcluded) false else true,
-                        manualReason = if (existing.isExcluded) "" else "Не установлено",
-                        hasAutoUpdateReady = false
-                    )
+                val rec = existing.copy(
+                    installState = InstallState.NOT_INSTALLED,
+                    needsManualReview = if (existing.isExcluded) false else true,
+                    manualReason = if (existing.isExcluded) "" else "Не установлено",
+                    hasAutoUpdateReady = false
                 )
+                toUpsert[rec.id] = rec
                 if (!existing.isExcluded) notInstalled++
             }
         }
@@ -229,49 +236,56 @@ class DeviceSyncManager(
                 syncedModules++
                 val existing = existingByMod[mod.id]
                     ?: existingByMod.values.firstOrNull {
-                        it.displayName.contains(mod.name, ignoreCase = true) ||
-                            it.packageOrModuleId.equals(mod.id, ignoreCase = true)
+                        it.packageOrModuleId.equals(mod.id, ignoreCase = true) ||
+                            (mod.name.length >= 4 && it.displayName.contains(mod.name, ignoreCase = true))
                     }
                 if (existing != null) {
-                    toUpsert.add(
-                        existing.copy(
+                    seenModIds.add(existing.packageOrModuleId)
+                    val modChanged = existing.packageOrModuleId != mod.id ||
+                        existing.installedVersion != mod.version ||
+                        existing.installedVersionCode != mod.versionCode ||
+                        existing.installState != InstallState.INSTALLED ||
+                        existing.manualReason == "Не установлено"
+                    if (modChanged) {
+                        val rec = existing.copy(
                             packageOrModuleId = mod.id,
                             installedVersion = mod.version,
                             installedVersionCode = mod.versionCode,
                             installState = InstallState.INSTALLED,
                             manualReason = if (existing.manualReason == "Не установлено") "" else existing.manualReason
                         )
-                    )
+                        toUpsert[rec.id] = rec
+                        updated++
+                    }
                 } else {
-                    toUpsert.add(
-                        AppRecord(
-                            id = "mod:${mod.id}",
-                            displayName = mod.name,
-                            packageOrModuleId = mod.id,
-                            entryType = EntryType.KERNELSU_MODULE,
-                            sourceType = SourceType.UNKNOWN,
-                            updatePolicy = UpdatePolicy.MANUAL,
-                            note = mod.description,
-                            installedVersion = mod.version,
-                            installedVersionCode = mod.versionCode,
-                            installState = InstallState.INSTALLED,
-                            needsManualReview = true,
-                            manualReason = "Неизвестный источник модуля — укажи ссылку"
-                        )
+                    val rec = AppRecord(
+                        id = "mod:${mod.id}",
+                        displayName = mod.name,
+                        packageOrModuleId = mod.id,
+                        entryType = EntryType.KERNELSU_MODULE,
+                        sourceType = SourceType.UNKNOWN,
+                        updatePolicy = UpdatePolicy.MANUAL,
+                        note = mod.description,
+                        installedVersion = mod.version,
+                        installedVersionCode = mod.versionCode,
+                        installState = InstallState.INSTALLED,
+                        needsManualReview = true,
+                        manualReason = "Неизвестный источник модуля — укажи ссылку"
                     )
+                    toUpsert[rec.id] = rec
                     added++
                 }
             }
             for ((modId, existing) in existingByMod) {
                 if (modId !in seenModIds && existing.installState != InstallState.NOT_INSTALLED) {
-                    toUpsert.add(
-                        existing.copy(
-                            installState = InstallState.NOT_INSTALLED,
-                            needsManualReview = true,
-                            manualReason = "Не установлено"
-                        )
+                    val rec = existing.copy(
+                        installState = InstallState.NOT_INSTALLED,
+                        needsManualReview = !existing.isExcluded,
+                        manualReason = if (existing.isExcluded) "" else "Не установлено",
+                        hasAutoUpdateReady = false
                     )
-                    notInstalled++
+                    toUpsert[rec.id] = rec
+                    if (!existing.isExcluded) notInstalled++
                 }
             }
         } else {
@@ -279,7 +293,7 @@ class DeviceSyncManager(
         }
 
         if (toUpsert.isNotEmpty()) {
-            db.upsertAll(toUpsert.distinctBy { it.id })
+            db.upsertAll(toUpsert.values.toList())
         }
         idsToDelete.distinct().forEach { dupId ->
             db.delete(dupId)
@@ -303,7 +317,7 @@ class DeviceSyncManager(
         val lastUpdateMs = info.lastUpdateTime
         val certSha = ApkInspector.getInstalledCertSha256(pm, pkg)
         val detected = detectInstallerSource(pm, pkg)
-        val existing = db.getByPackageOrModuleId(pkg)
+        val existing = db.getByPackageOrModuleId(pkg, EntryType.APP)
 
         if (existing != null) {
             val newSource = if (existing.sourceType == SourceType.UNKNOWN && detected != SourceType.UNKNOWN) {
@@ -359,7 +373,7 @@ class DeviceSyncManager(
     }
 
     fun handleSinglePackageRemoved(pkg: String) {
-        val existing = db.getByPackageOrModuleId(pkg) ?: return
+        val existing = db.getByPackageOrModuleId(pkg, EntryType.APP) ?: return
         db.upsert(
             existing.copy(
                 installState = InstallState.NOT_INSTALLED,

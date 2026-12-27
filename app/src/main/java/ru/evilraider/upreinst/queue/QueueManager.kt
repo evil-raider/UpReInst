@@ -36,23 +36,31 @@ class QueueManager(
     }
 
     fun openCurrentItem(): Boolean {
-        val state = db.getQueueState()
-        if (!state.active || state.paused) return false
-        val id = state.currentItemId ?: run {
-            stopQueue()
-            return false
+        var state = db.getQueueState()
+        while (state.active && !state.paused) {
+            val id = state.currentItemId ?: run {
+                stopQueue()
+                return false
+            }
+            val rec = db.getById(id)
+            if (rec != null) {
+                db.saveQueueState(state.copy(awaitingReturn = true))
+                val res = LinkLauncher.openRecord(context, rec)
+                if (res.isSuccess) {
+                    updateOverlayService()
+                    return true
+                }
+                AppLog.log("Queue", "Failed to open ${rec.displayName}: ${res.exceptionOrNull()?.message}")
+            }
+            val nextIdx = state.currentIndex + 1
+            if (nextIdx >= state.itemIds.size) {
+                stopQueue()
+                return false
+            }
+            state = state.copy(currentIndex = nextIdx, awaitingReturn = false)
+            db.saveQueueState(state)
         }
-        val rec = db.getById(id) ?: run {
-            return advanceToNext()
-        }
-        db.saveQueueState(state.copy(awaitingReturn = true))
-        val res = LinkLauncher.openRecord(context, rec)
-        if (res.isFailure) {
-            AppLog.log("Queue", "Failed to open ${rec.displayName}: ${res.exceptionOrNull()?.message}")
-            return advanceToNext()
-        }
-        updateOverlayService()
-        return true
+        return false
     }
 
     fun advanceToNext(): Boolean {
@@ -112,10 +120,7 @@ class QueueManager(
     }
 
     private fun updateOverlayService() {
-        val intent = Intent(context, FloatingPauseService::class.java).apply {
-            action = FloatingPauseService.ACTION_SYNC
-        }
-        runCatching { context.startService(intent) }
+        startOverlayService()
     }
 
     private fun stopOverlayService() {

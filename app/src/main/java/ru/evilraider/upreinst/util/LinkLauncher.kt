@@ -56,18 +56,24 @@ object LinkLauncher {
                 if (pkg.isNotBlank()) "market://details?id=$pkg" else null
             }
             SourceType.RUSTORE -> {
-                val pkg = record.packageOrModuleId.ifBlank { url.substringAfterLast("/app/").substringBefore("?") }
+                val pkg = record.packageOrModuleId.ifBlank {
+                    url.substringAfterLast("/app/", "").substringBefore("?").substringBefore("/")
+                }
                 if (pkg.isNotBlank()) "rustore://apps.rustore.ru/app/$pkg" else null
             }
             SourceType.TELEGRAM -> {
                 val tail = url.substringAfter("t.me/", "").trimStart('@').substringBefore("?")
                     .removePrefix("s/")
                 val parts = tail.split('/').filter { it.isNotBlank() }
+                val first = parts.firstOrNull().orEmpty()
+                val isPrivate = first.startsWith("+") ||
+                    first.equals("joinchat", ignoreCase = true) ||
+                    first.equals("c", ignoreCase = true)
                 when {
+                    isPrivate || first.isBlank() -> null
                     parts.size >= 2 && parts[1].all { it.isDigit() } ->
-                        "tg://resolve?domain=${parts[0]}&post=${parts[1]}"
-                    parts.isNotEmpty() -> "tg://resolve?domain=${parts[0]}"
-                    else -> null
+                        "tg://resolve?domain=$first&post=${parts[1]}"
+                    else -> "tg://resolve?domain=$first"
                 }
             }
             else -> null

@@ -43,14 +43,25 @@ class FourPdaLoginActivity : AppCompatActivity() {
 
         b.webView.settings.javaScriptEnabled = true
         b.webView.settings.domStorageEnabled = true
-        b.webView.webViewClient = WebViewClient()
+        b.webView.settings.allowFileAccess = false
+        b.webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: android.webkit.WebView?,
+                request: android.webkit.WebResourceRequest?
+            ): Boolean {
+                val url = request?.url?.toString().orEmpty()
+                return !(url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))
+            }
+        }
         b.webView.loadUrl("https://4pda.to/forum/index.php?act=Login")
 
         b.btnSaveCookies.setOnClickListener {
             cm.flush()
             val cookie = cm.getCookie("https://4pda.to/forum/index.php").orEmpty()
-            if (cookie.isBlank()) {
-                Toast.makeText(this, "Куки пусты — сначала выполни вход", Toast.LENGTH_SHORT).show()
+            val hasAuth = cookie.contains("member_id=", ignoreCase = true) &&
+                cookie.contains("pass_hash=", ignoreCase = true)
+            if (cookie.isBlank() || !hasAuth) {
+                Toast.makeText(this, "Вход не выполнен (нет member_id/pass_hash) — сначала авторизуйся на 4PDA", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
             (application as UpReInstApp).settings.fourPdaCookie = cookie
@@ -59,9 +70,20 @@ class FourPdaLoginActivity : AppCompatActivity() {
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        b.webView.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        b.webView.onResume()
+    }
+
     override fun onDestroy() {
         runCatching {
             b.webView.stopLoading()
+            b.webView.webViewClient = WebViewClient()
             (b.webView.parent as? android.view.ViewGroup)?.removeView(b.webView)
             b.webView.destroy()
         }

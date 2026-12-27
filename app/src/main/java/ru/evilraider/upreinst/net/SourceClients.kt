@@ -70,10 +70,13 @@ data class FourPdaCheckResult(
     val matchedAuthor: String = "",
     val postUrl: String? = null,
     val headerCandidates: List<FourPdaCandidate> = emptyList(),
-    val recentCandidates: List<FourPdaCandidate> = emptyList()
+    val recentCandidates: List<FourPdaCandidate> = emptyList(),
+    val isNetworkError: Boolean = false
 )
 
 object SourceClients {
+
+    private const val MAX_HTML_BYTES = 8 * 1024 * 1024
 
     val cachedFourPdaCandidates = java.util.concurrent.ConcurrentHashMap<String, Pair<List<FourPdaCandidate>, List<FourPdaCandidate>>>()
 
@@ -117,13 +120,21 @@ object SourceClients {
     private fun currentSocks5Config(): Socks5Config? {
         val s = proxySettingsProvider?.invoke() ?: return null
         if (!s.isSocks5Active()) return null
-        return Socks5Config(s.socks5Host, s.socks5Port, s.socks5Username, s.socks5Password)
+        val port = s.socks5Port
+        if (port !in 1..65535) return null
+        return Socks5Config(s.socks5Host.trim(), port, s.socks5Username, s.socks5Password)
+    }
+
+    internal fun urlHostMatches(url: String, domain: String): Boolean {
+        val host = runCatching { java.net.URI(url.trim()).host }.getOrNull()?.lowercase() ?: return false
+        val target = domain.lowercase()
+        return host == target || host.endsWith(".$target")
     }
 
     private fun isTelegramUrl(url: String): Boolean =
-        url.contains("://t.me/", ignoreCase = true) ||
-            url.contains("://telegram.me/", ignoreCase = true) ||
-            url.contains("://telegram.org/", ignoreCase = true)
+        urlHostMatches(url, "t.me") ||
+            urlHostMatches(url, "telegram.me") ||
+            urlHostMatches(url, "telegram.org")
 
     private fun isRetryableNetworkError(err: Throwable?): Boolean {
         if (err == null) return false
@@ -143,8 +154,10 @@ object SourceClients {
     @Synchronized
     private fun proxyClient(cfg: Socks5Config, forCheck: Boolean): OkHttpClient {
         if (cachedProxyKey != cfg) {
+            val oldHttp = cachedProxyHttp
+            val oldCheck = cachedProxyCheckHttp
             cachedProxyKey = cfg
-            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(cfg.host, cfg.port))
+            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress.createUnresolved(cfg.host, cfg.port))
             if (cfg.username.isNotBlank()) {
                 Authenticator.setDefault(object : Authenticator() {
                     override fun getPasswordAuthentication(): PasswordAuthentication? {
@@ -173,12 +186,16 @@ object SourceClients {
                 .callTimeout(22, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .build()
+            runCatching { oldHttp?.connectionPool?.evictAll() }
+            runCatching { oldHttp?.dispatcher?.executorService?.shutdown() }
+            runCatching { oldCheck?.connectionPool?.evictAll() }
+            runCatching { oldCheck?.dispatcher?.executorService?.shutdown() }
             AppLog.debug("Proxy", "Configured SOCKS5 ${cfg.host}:${cfg.port} (auth=${cfg.username.isNotBlank()})")
         }
         return if (forCheck) cachedProxyCheckHttp!! else cachedProxyHttp!!
     }
 
-    private fun <T> executeWithRouting(
+    internal fun <T> executeWithRouting(
         url: String,
         forCheck: Boolean,
         block: (OkHttpClient, Boolean) -> T
@@ -586,7 +603,7 @@ object SourceClients {
         val topicUrl = if (topicId.isNotBlank()) FourPdaParser.normalizeTopicUrl(rawUrl) else rawUrl
         val htmlRes = executeGet(topicUrl, cookie = cookie)
         val html = htmlRes.getOrElse {
-            return FourPdaCheckResult(null, null, officialVersionHint, true, "4PDA недоступен: ${it.message}")
+            return FourPdaCheckResult(null, null, officialVersionHint, true, "4PDA недоступен: ${it.message}", isNetworkError = true)
         }
         // Check for auth/bot gate
         if (html.contains("recaptcha", ignoreCase = true) ||
@@ -717,15 +734,7 @@ object SourceClients {
 
         val eligible = (topHeader + topRecent)
             .filter { (keywords.isEmpty() || it.matchedPattern) && it.score >= 0 }
-        val best = eligible.maxWithOrNull { a, b ->
-            val sc = a.score.compareTo(b.score)
-            if (sc != 0) return@maxWithOrNull sc
-            if (a.version.isNotBlank() && b.version.isNotBlank()) {
-                val vc = VersionComparator.compare(a.version, b.version)
-                if (vc != 0) return@maxWithOrNull vc
-            }
-            a.postId.compareTo(b.postId)
-        }
+        val best = eligible.minWithOrNull(FourPdaParser.candidateDescComparator)
 
         if (best == null) {
             val hint = when {
@@ -893,12 +902,13 @@ object SourceClients {
         }
 
         if (bestOverall == null) {
+            val isNetErr = !looksPrivate && lastError != null
             val hint = when {
                 looksPrivate -> "TG: канал переехал в приват — открой вручную"
                 lastError != null -> "TG недоступен: $lastError"
                 else -> "TG: пост по «${terms.first()}» не найден"
             }
-            return TelegramCheckResult(null, hint)
+            return TelegramCheckResult(null, hint, isNetworkError = isNetErr)
         }
         val verText = bestOverall.version.ifBlank { "без версии" }
         val msg = "TG: найдено $verText (пост #${bestOverall.postId})"
@@ -914,11 +924,11 @@ object SourceClients {
         val reqBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", UA)
-        if (cookie.isNotBlank() && url.contains("4pda.to", ignoreCase = true)) {
+        if (cookie.isNotBlank() && urlHostMatches(url, "4pda.to")) {
             reqBuilder.header("Cookie", cookie)
         }
         // Only send GitHub bearer token to api.github.com (never to CDN redirect targets like objects.githubusercontent.com)
-        if (githubToken.isNotBlank() && url.contains("api.github.com", ignoreCase = true)) {
+        if (githubToken.isNotBlank() && urlHostMatches(url, "api.github.com")) {
             reqBuilder.header("Authorization", "Bearer $githubToken")
         }
         executeWithRouting(url, forCheck = false) { client, viaProxy ->
@@ -955,10 +965,10 @@ object SourceClients {
         val reqBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", UA)
-        if (githubToken.isNotBlank() && url.contains("api.github.com", ignoreCase = true)) {
+        if (githubToken.isNotBlank() && urlHostMatches(url, "api.github.com")) {
             reqBuilder.header("Authorization", "Bearer $githubToken")
         }
-        if (cookie.isNotBlank() && url.contains("4pda.to", ignoreCase = true)) {
+        if (cookie.isNotBlank() && urlHostMatches(url, "4pda.to")) {
             reqBuilder.header("Cookie", cookie)
         }
         executeWithRouting(url, forCheck = true) { client, viaProxy ->
@@ -967,8 +977,27 @@ object SourceClients {
                     AppLog.debug("HTTP", "GET ${resp.code} proxy=$viaProxy url=$url")
                     throw IllegalStateException("HTTP ${resp.code}")
                 }
-                val bytes = resp.body?.bytes() ?: return@use ""
-                val isFourPda = url.contains("4pda.to", ignoreCase = true)
+                val body = resp.body ?: return@use ""
+                val contentLen = body.contentLength()
+                if (contentLen > MAX_HTML_BYTES) {
+                    throw IllegalStateException("Ответ слишком большой (${contentLen / (1024 * 1024)} МБ)")
+                }
+                val baos = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                body.byteStream().use { ins ->
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > MAX_HTML_BYTES) {
+                            throw IllegalStateException("Ответ превышает лимит ${MAX_HTML_BYTES / (1024 * 1024)} МБ")
+                        }
+                        baos.write(buf, 0, n)
+                    }
+                }
+                val bytes = baos.toByteArray()
+                val isFourPda = urlHostMatches(url, "4pda.to")
                 val contentType = resp.header("Content-Type").orEmpty()
                 val charset = when {
                     charsetOverride.isNotBlank() ->

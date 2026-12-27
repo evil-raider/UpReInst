@@ -28,8 +28,12 @@ object AppLog {
     private val memLineFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM HH:mm:ss")
     private val dayFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 
-    private val lines = CopyOnWriteArrayList<String>()
+    private val lines = ArrayDeque<String>(MAX_MEMORY_LINES + 16)
+    private val memLock = Any()
     private val fileLock = Any()
+    private val ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "UpReInst-AppLog").apply { isDaemon = true }
+    }
 
     @Volatile
     private var logDir: File? = null
@@ -39,9 +43,12 @@ object AppLog {
 
     fun init(context: Context, detailed: Boolean) {
         detailedEnabled = detailed
-        val dir = File(context.applicationContext.filesDir, "logs").apply { mkdirs() }
+        val dir = File(context.applicationContext.filesDir, "logs")
         logDir = dir
-        pruneOldLogs()
+        ioExecutor.execute {
+            runCatching { dir.mkdirs() }
+            pruneOldLogs()
+        }
         log("App", "Started UpReInst v${BuildConfig.VERSION_NAME} (detailedLog=$detailed, sdk=${Build.VERSION.SDK_INT})")
     }
 
@@ -70,9 +77,11 @@ object AppLog {
     private fun append(level: String, tag: String, message: String, forceFile: Boolean) {
         val now = LocalDateTime.now()
         val memLine = "${now.format(memLineFmt)} [$level/$tag] $message"
-        lines.add(memLine)
-        while (lines.size > MAX_MEMORY_LINES) {
-            lines.removeAt(0)
+        synchronized(memLock) {
+            lines.addLast(memLine)
+            while (lines.size > MAX_MEMORY_LINES) {
+                lines.removeFirst()
+            }
         }
         when (level) {
             "E" -> android.util.Log.e("UpReInst/$tag", message)
@@ -80,9 +89,10 @@ object AppLog {
             "D" -> android.util.Log.d("UpReInst/$tag", message)
             else -> android.util.Log.i("UpReInst/$tag", message)
         }
-        if (forceFile) {
+        if (forceFile && logDir != null) {
             val fileLine = "${now.format(fileLineFmt)} [$level/$tag] $message\n"
-            writeToFile(now.toLocalDate(), fileLine)
+            val date = now.toLocalDate()
+            ioExecutor.execute { writeToFile(date, fileLine) }
         }
     }
 
@@ -124,21 +134,36 @@ object AppLog {
 
     /** Returns the tail of recent log entries for quick in-app viewing. */
     fun dump(maxLines: Int = 250): String {
-        val mem = lines.toList()
+        val mem = synchronized(memLock) { lines.toList() }
         if (mem.size >= maxLines) return mem.takeLast(maxLines).joinToString("\n")
         val files = listLogFiles()
         if (files.isEmpty()) return mem.joinToString("\n")
         val tail = mutableListOf<String>()
-        for (f in files.asReversed()) {
-            val fileLines = runCatching { f.readLines(Charsets.UTF_8) }.getOrDefault(emptyList())
-            tail.addAll(0, fileLines)
-            if (tail.size >= maxLines) break
+        synchronized(fileLock) {
+            for (f in files.asReversed()) {
+                val fileLines = readTailLines(f, maxBytes = 256 * 1024)
+                tail.addAll(0, fileLines)
+                if (tail.size >= maxLines) break
+            }
         }
         return if (tail.size >= mem.size) tail.takeLast(maxLines).joinToString("\n") else mem.joinToString("\n")
     }
 
+    private fun readTailLines(file: File, maxBytes: Int): List<String> = runCatching {
+        java.io.RandomAccessFile(file, "r").use { raf ->
+            val len = raf.length()
+            val start = (len - maxBytes).coerceAtLeast(0L)
+            raf.seek(start)
+            val buf = ByteArray((len - start).toInt())
+            raf.readFully(buf)
+            val text = String(buf, Charsets.UTF_8)
+            val split = text.lines()
+            if (start > 0L && split.size > 1) split.drop(1) else split
+        }
+    }.getOrDefault(emptyList())
+
     fun clear() {
-        lines.clear()
+        synchronized(memLock) { lines.clear() }
         val dir = logDir ?: return
         synchronized(fileLock) {
             dir.listFiles()?.forEach { f ->
@@ -171,9 +196,10 @@ object AppLog {
             zos.putNextEntry(ZipEntry("diagnostics.txt"))
             zos.write(diag.toByteArray(Charsets.UTF_8))
             zos.closeEntry()
-            if (files.isEmpty() && lines.isNotEmpty()) {
+            val memSnap = synchronized(memLock) { lines.toList() }
+            if (files.isEmpty() && memSnap.isNotEmpty()) {
                 zos.putNextEntry(ZipEntry("memory_log.txt"))
-                zos.write(lines.joinToString("\n").toByteArray(Charsets.UTF_8))
+                zos.write(memSnap.joinToString("\n").toByteArray(Charsets.UTF_8))
                 zos.closeEntry()
             } else {
                 synchronized(fileLock) {

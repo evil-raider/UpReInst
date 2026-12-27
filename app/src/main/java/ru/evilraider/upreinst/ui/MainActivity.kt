@@ -68,6 +68,7 @@ class MainActivity : AppCompatActivity() {
                 .add(R.id.fragmentContainer, settingsFragment, TAG_SETTINGS).hide(settingsFragment)
                 .add(R.id.fragmentContainer, appsFragment, TAG_APPS)
                 .commit()
+            supportFragmentManager.executePendingTransactions()
             currentTab = TAG_APPS
         } else {
             currentTab = savedInstanceState.getString(KEY_TAB, TAG_APPS)
@@ -84,7 +85,9 @@ class MainActivity : AppCompatActivity() {
             notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        handleIntent(intent)
+        if (savedInstanceState == null) {
+            handleIntent(intent)
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -101,20 +104,22 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         val app = application as UpReInstApp
-        val q = app.db.getQueueState()
+        val q = app.db.queueFlow.value
         // When user returns Back from store/4PDA/TG, advance queue after configured short delay unless paused!
         if (q.active && !q.paused && q.awaitingReturn) {
             advanceRunnable?.let { handler.removeCallbacks(it) }
             val delay = app.settings.autoReturnDelayMs
             advanceRunnable = Runnable {
-                val latest = app.db.getQueueState()
-                if (latest.active && !latest.paused && latest.awaitingReturn) {
-                    app.queueManager.advanceToNext()
+                app.appScope.launch {
+                    val latest = app.db.getQueueState()
+                    if (latest.active && !latest.paused && latest.awaitingReturn) {
+                        app.queueManager.advanceToNext()
+                    }
                 }
             }
             handler.postDelayed(advanceRunnable!!, delay)
         }
-        app.queueManager.ensureOverlaySynced()
+        app.appScope.launch { app.queueManager.ensureOverlaySynced() }
     }
 
     override fun onPause() {
@@ -134,7 +139,7 @@ class MainActivity : AppCompatActivity() {
         val hide = fm.findFragmentByTag(hideTag)
         val tx = fm.beginTransaction()
         if (hide != null) tx.hide(hide)
-        tx.show(show).commit()
+        tx.show(show).commitAllowingStateLoss()
         updateTabVisuals()
     }
 
@@ -160,6 +165,7 @@ class MainActivity : AppCompatActivity() {
         // Handle Google Drive OAuth 2.0 PKCE redirect
         val data = intent.data
         if (data != null && data.scheme == "ru.evilraider.upreinst" && data.host == "oauth2redirect") {
+            intent.data = null
             val code = data.getQueryParameter("code")
             val error = data.getQueryParameter("error")
             if (!error.isNullOrBlank()) {
@@ -172,6 +178,7 @@ class MainActivity : AppCompatActivity() {
                     val res = withContext(Dispatchers.IO) {
                         GoogleDriveClient(app.settings).exchangeCodeForToken(code)
                     }
+                    if (isFinishing || isDestroyed) return@launch
                     res.onSuccess {
                         Toast.makeText(this@MainActivity, "Google Диск подключён!", Toast.LENGTH_LONG).show()
                         openSettingsTab()
@@ -185,6 +192,7 @@ class MainActivity : AppCompatActivity() {
 
         val filterName = intent.getStringExtra(EXTRA_OPEN_FILTER)
         if (!filterName.isNullOrBlank()) {
+            intent.removeExtra(EXTRA_OPEN_FILTER)
             val filter = ListFilter.entries.firstOrNull { it.name == filterName } ?: ListFilter.MANUAL
             showTab(TAG_APPS)
             val attached = supportFragmentManager.findFragmentByTag(TAG_APPS) as? AppsFragment

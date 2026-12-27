@@ -14,8 +14,9 @@ class PackageEventReceiver : BroadcastReceiver() {
         val pkg = intent.data?.schemeSpecificPart ?: return
         val app = context.applicationContext as? UpReInstApp ?: return
         val replacing = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+        if (intent.action == Intent.ACTION_PACKAGE_ADDED && replacing) return
         val pending = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        app.appScope.launch {
             try {
                 val sync = DeviceSyncManager(app, app.db)
                 when (intent.action) {
@@ -26,6 +27,8 @@ class PackageEventReceiver : BroadcastReceiver() {
                         if (!replacing) sync.handleSinglePackageRemoved(pkg)
                     }
                 }
+            } catch (e: Throwable) {
+                ru.evilraider.upreinst.util.AppLog.error("PkgEvent", "Error handling ${intent.action} for $pkg", e)
             } finally {
                 pending.finish()
             }

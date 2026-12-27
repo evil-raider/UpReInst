@@ -16,7 +16,8 @@ data class TelegramPostMatch(
 
 data class TelegramCheckResult(
     val bestMatch: TelegramPostMatch?,
-    val message: String
+    val message: String,
+    val isNetworkError: Boolean = false
 )
 
 /**

@@ -237,7 +237,7 @@ data class AppRecord(
         lastError.isNotBlank() -> EntryStatus.ERROR
         hasMissingSourceConfig() -> EntryStatus.NO_SOURCE
         installState == InstallState.NOT_INSTALLED -> EntryStatus.NOT_INSTALLED
-        needsManualReview && !upstreamUpdateAvailable && !hasAutoUpdateReady && shouldAppearInManualQueue() -> EntryStatus.MANUAL_REVIEW
+        needsManualReview && shouldAppearInManualQueue() -> EntryStatus.MANUAL_REVIEW
         isPlayAutoUpdateOff -> EntryStatus.PLAY_NO_AUTO
         isLlmStale(nowMs, llmStaleDays) -> EntryStatus.LLM_STALE
         upstreamUpdateAvailable -> EntryStatus.LLM_UPDATE

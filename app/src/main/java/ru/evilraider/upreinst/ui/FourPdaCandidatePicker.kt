@@ -91,7 +91,7 @@ object FourPdaCandidatePicker {
 
     private fun installCandidate(
         context: Context,
-        scope: CoroutineScope,
+        @Suppress("UNUSED_PARAMETER") scope: CoroutineScope,
         app: UpReInstApp,
         record: AppRecord,
         candidate: FourPdaCandidate,
@@ -99,8 +99,8 @@ object FourPdaCandidatePicker {
         onDone: (() -> Unit)?
     ) {
         Toast.makeText(context, "Загружаю кандидата ${candidate.version.ifBlank { candidate.title }}…", Toast.LENGTH_SHORT).show()
-        scope.launch {
-            val resultMsg = withContext(Dispatchers.IO) {
+        app.appScope.launch {
+            val resultMsg = runCatching {
                 val dlUrl = if (candidate.downloadUrl.isNotBlank()) {
                     candidate.downloadUrl
                 } else {
@@ -110,13 +110,14 @@ object FourPdaCandidatePicker {
                         preferredAbi = app.settings.preferredAbi,
                         patterns = record.orderedSearchPatterns()
                     )
-                    res.getOrElse { return@withContext "Не удалось получить файл: ${it.message}" }
+                    res.getOrElse { return@runCatching "Не удалось получить файл: ${it.message}" }
                 }
 
                 val targetRec = if (rememberModder && candidate.author.isNotBlank()) {
+                    val escapedAuthor = Regex.escape(candidate.author.trim())
                     val updated = record.copy(
                         preferredModder = candidate.author,
-                        assetRegex = record.assetRegex.ifBlank { candidate.author }
+                        assetRegex = record.assetRegex.ifBlank { escapedAuthor }
                     )
                     app.db.upsert(updated)
                     updated
@@ -137,9 +138,12 @@ object FourPdaCandidatePicker {
                     },
                     onFailure = { "Ошибка установки: ${it.message}" }
                 )
+            }.getOrElse { "Ошибка: ${it.message}" }
+
+            withContext(Dispatchers.Main) {
+                Toast.makeText(app, resultMsg, Toast.LENGTH_LONG).show()
+                onDone?.invoke()
             }
-            Toast.makeText(context, resultMsg, Toast.LENGTH_LONG).show()
-            onDone?.invoke()
         }
     }
 }

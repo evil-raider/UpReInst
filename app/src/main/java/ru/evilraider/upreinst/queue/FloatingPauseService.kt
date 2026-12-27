@@ -18,6 +18,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import kotlinx.coroutines.launch
 import ru.evilraider.upreinst.R
 import ru.evilraider.upreinst.UpReInstApp
 import ru.evilraider.upreinst.receiver.QueueActionReceiver
@@ -39,8 +40,16 @@ class FloatingPauseService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val app = application as UpReInstApp
-        val state = app.db.getQueueState()
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else 0
+        val state = app.db.queueFlow.value
         if (!state.active) {
+            val placeholder = NotificationCompat.Builder(this, Notifier.CH_QUEUE)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("Конвейер завершён")
+                .build()
+            runCatching { ServiceCompat.startForeground(this, Notifier.ID_QUEUE_FG, placeholder, fgsType) }
             removeOverlay()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -50,7 +59,9 @@ class FloatingPauseService : Service() {
         val idx = (state.currentIndex + 1).coerceAtMost(state.itemIds.size)
         val total = state.itemIds.size
         val title = if (state.paused) "Конвейер на паузе ($idx/$total)" else "Конвейер: $idx/$total"
-        val currentName = state.currentItemId?.let { app.db.getById(it)?.displayName }.orEmpty()
+        val currentName = state.currentItemId?.let { id ->
+            app.db.recordsFlow.value.firstOrNull { it.id == id }?.displayName
+        }.orEmpty()
 
         val openPi = PendingIntent.getActivity(
             this, 20,
@@ -80,9 +91,6 @@ class FloatingPauseService : Service() {
             .addAction(0, if (state.paused) "Продолжить" else "Пауза", togglePi)
             .addAction(0, "Стоп", stopPi)
             .build()
-        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-        } else 0
         ServiceCompat.startForeground(this, Notifier.ID_QUEUE_FG, notif, fgsType)
 
         if (Settings.canDrawOverlays(this)) {
@@ -125,9 +133,11 @@ class FloatingPauseService : Service() {
                     cornerRadius = dp(12).toFloat()
                 }
                 setOnClickListener {
-                    val qm = (application as UpReInstApp).queueManager
-                    val st = (application as UpReInstApp).db.getQueueState()
-                    if (st.paused) qm.resumeQueue() else qm.pauseQueue()
+                    val app = application as UpReInstApp
+                    val st = app.db.queueFlow.value
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        if (st.paused) app.queueManager.resumeQueue() else app.queueManager.pauseQueue()
+                    }
                 }
             }
             val btnStop = TextView(this).apply {
@@ -136,7 +146,10 @@ class FloatingPauseService : Service() {
                 textSize = 13f
                 setPadding(dp(9), dp(2), dp(4), dp(2))
                 setOnClickListener {
-                    (application as UpReInstApp).queueManager.stopQueue()
+                    val app = application as UpReInstApp
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        app.queueManager.stopQueue()
+                    }
                 }
             }
 

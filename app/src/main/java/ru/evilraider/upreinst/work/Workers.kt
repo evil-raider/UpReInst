@@ -16,22 +16,22 @@ import ru.evilraider.upreinst.util.Notifier
 import java.util.concurrent.TimeUnit
 
 class AutoUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val app = applicationContext as UpReInstApp
-        if (!app.settings.autoUpdateEnabled) return Result.success()
+        if (!app.settings.autoUpdateEnabled) return@withContext Result.success()
         val result = UpdateEngine(app, app.db, app.settings).runAutoUpdateCycle()
         // Zero-noise rule: notify ONLY if auto-update broke!
         if (result.failed.isNotEmpty()) {
             Notifier.notifyAutoUpdateFailures(app, result.failed)
         }
-        return Result.success()
+        Result.success()
     }
 }
 
 class ManualReviewWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val app = applicationContext as UpReInstApp
-        if (!app.settings.manualReviewNotifyEnabled) return Result.success()
+        if (!app.settings.manualReviewNotifyEnabled) return@withContext Result.success()
         val items = UpdateEngine(app, app.db, app.settings).runManualReviewCycle()
         // Zero-noise rule: notify ONLY if manual items exist!
         if (items.isNotEmpty()) {
@@ -41,17 +41,34 @@ class ManualReviewWorker(context: Context, params: WorkerParameters) : Coroutine
             }
             Notifier.notifyManualReview(app, items.size, preview)
         }
-        return Result.success()
+        Result.success()
     }
 }
 
 class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val app = applicationContext as UpReInstApp
-        if (!app.settings.autoBackupEnabled) return Result.success()
-        val res = BackupManager(app, app.db, app.settings).createBackup(uploadToDrive = true)
+        if (!app.settings.autoBackupEnabled) return@withContext Result.success()
+        val bm = BackupManager(app, app.db, app.settings)
+        // On retry, only re-attempt Drive upload of the latest local ZIP instead of creating duplicate local backups
+        if (runAttemptCount > 0) {
+            val latest = bm.listLocalBackups().firstOrNull()
+            if (latest != null && app.settings.isDriveConnected()) {
+                val up = ru.evilraider.upreinst.backup.GoogleDriveClient(app.settings)
+                    .uploadBackupAndRotate(latest, app.settings.backupKeepCount)
+                return@withContext if (up.isSuccess || runAttemptCount >= 2) Result.success() else Result.retry()
+            }
+            return@withContext Result.success()
+        }
+        val res = bm.createBackup(uploadToDrive = true)
         val driveFailed = app.settings.isDriveConnected() && res.getOrNull()?.driveError != null
-        return if (res.isSuccess && !driveFailed) Result.success() else Result.retry()
+        if (res.isSuccess && !driveFailed) {
+            Result.success()
+        } else if (runAttemptCount < 2) {
+            Result.retry()
+        } else {
+            Result.failure()
+        }
     }
 }
 
@@ -88,11 +105,13 @@ object WorkScheduler {
         }
 
         if (settings.autoBackupEnabled) {
-            val req = PeriodicWorkRequestBuilder<BackupWorker>(
+            val builder = PeriodicWorkRequestBuilder<BackupWorker>(
                 settings.backupIntervalDays.toLong(), TimeUnit.DAYS
             )
-                .build()
-            wm.enqueueUniquePeriodicWork(WORK_BACKUP, ExistingPeriodicWorkPolicy.UPDATE, req)
+            if (settings.isDriveConnected()) {
+                builder.setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            }
+            wm.enqueueUniquePeriodicWork(WORK_BACKUP, ExistingPeriodicWorkPolicy.UPDATE, builder.build())
         } else {
             wm.cancelUniqueWork(WORK_BACKUP)
         }

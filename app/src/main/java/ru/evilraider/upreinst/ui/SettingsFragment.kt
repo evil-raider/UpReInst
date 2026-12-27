@@ -128,33 +128,47 @@ class SettingsFragment : Fragment() {
             startActivity(Intent(requireContext(), FourPdaLoginActivity::class.java))
         }
         b.btnImportRules.setOnClickListener {
-            importRulesLauncher.launch(arrayOf("application/json", "application/zip", "text/plain", "*/*"))
+            runCatching {
+                importRulesLauncher.launch(arrayOf("application/json", "application/zip", "text/plain", "*/*"))
+            }.onFailure { toast("Нет файлового менеджера: ${it.message}") }
         }
         b.btnExportRules.setOnClickListener {
             exportRulesToShare(app)
         }
         b.btnShowLog.setOnClickListener {
-            val filesCount = AppLog.listLogFiles().size
-            val sizeKb = AppLog.totalLogSizeBytes() / 1024L
-            val title = "Лог UpReInst ($filesCount дн., $sizeKb КБ)"
-            val dlg = AlertDialog.Builder(requireContext())
-                .setTitle(title)
-                .setMessage(AppLog.dump(maxLines = 250).ifBlank { "Лог пока пуст" })
-                .setPositiveButton("Поделиться ZIP") { _, _ -> shareLogsZip(app) }
-                .setNeutralButton("Очистить") { _, _ ->
-                    AppLog.clear()
-                    toast("Логи очищены")
+            viewLifecycleOwner.lifecycleScope.launch {
+                val (title, dump) = withContext(Dispatchers.IO) {
+                    val filesCount = AppLog.listLogFiles().size
+                    val sizeKb = AppLog.totalLogSizeBytes() / 1024L
+                    "Лог UpReInst ($filesCount дн., $sizeKb КБ)" to AppLog.dump(maxLines = 250).ifBlank { "Лог пока пуст" }
                 }
-                .setNegativeButton("Закрыть", null)
-                .show()
-            dlg.findViewById<android.widget.TextView>(android.R.id.message)?.apply {
-                setTextIsSelectable(true)
-                textSize = 11f
+                if (!isAdded || _binding == null) return@launch
+                val dlg = AlertDialog.Builder(requireContext())
+                    .setTitle(title)
+                    .setMessage(dump)
+                    .setPositiveButton("Поделиться ZIP") { _, _ -> shareLogsZip(app) }
+                    .setNeutralButton("Очистить") { _, _ ->
+                        viewLifecycleOwner.lifecycleScope.launch {
+                            withContext(Dispatchers.IO) { AppLog.clear() }
+                            if (isAdded && _binding != null) {
+                                refreshSummary(app)
+                                toast("Логи очищены")
+                            }
+                        }
+                    }
+                    .setNegativeButton("Закрыть", null)
+                    .show()
+                dlg.findViewById<android.widget.TextView>(android.R.id.message)?.apply {
+                    setTextIsSelectable(true)
+                    textSize = 11f
+                }
             }
         }
         b.btnOverlayPerm.setOnClickListener {
-            val uri = Uri.parse("package:${requireContext().packageName}")
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, uri))
+            runCatching {
+                val uri = Uri.parse("package:${requireContext().packageName}")
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, uri))
+            }.onFailure { toast("Не удалось открыть настройки наложения: ${it.message}") }
         }
         b.btnDriveConnect.setOnClickListener {
             saveSettings(app, silent = true)
@@ -179,7 +193,7 @@ class SettingsFragment : Fragment() {
     private fun importRulesFromUri(uri: Uri) {
         val app = requireActivity().application as UpReInstApp
         runBusy("Импорт правил…") {
-            val cr = requireContext().contentResolver
+            val cr = app.contentResolver
             val bytes = cr.openInputStream(uri)?.use { input ->
                 val out = java.io.ByteArrayOutputStream()
                 val buf = ByteArray(8192)
@@ -216,47 +230,69 @@ class SettingsFragment : Fragment() {
             toast("Пока нет импортированных правил для экспорта")
             return
         }
-        val json = RulePackManager.exportRulesJson(withRules)
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-        val exportsDir = File(requireContext().cacheDir, "exports").apply { mkdirs() }
-        val cutoff = System.currentTimeMillis() - 86_400_000L
-        exportsDir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { runCatching { it.delete() } }
-        val outFile = File(exportsDir, "UpReInst_rules_$stamp.json")
-        outFile.writeText(json, Charsets.UTF_8)
-        val uri = FileProvider.getUriForFile(requireContext(), "${requireContext().packageName}.fileprovider", outFile)
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/json"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, outFile.name)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        viewLifecycleOwner.lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = RulePackManager.exportRulesJson(withRules)
+                    val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                    val exportsDir = File(app.cacheDir, "exports").apply { mkdirs() }
+                    val cutoff = System.currentTimeMillis() - 86_400_000L
+                    exportsDir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { runCatching { it.delete() } }
+                    val outFile = File(exportsDir, "UpReInst_rules_$stamp.json")
+                    outFile.writeText(json, Charsets.UTF_8)
+                    outFile
+                }
+            }
+            if (!isAdded || _binding == null) return@launch
+            res.onSuccess { outFile ->
+                runCatching {
+                    val uri = FileProvider.getUriForFile(requireContext(), "${requireContext().packageName}.fileprovider", outFile)
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, outFile.name)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(shareIntent, "Экспорт правил (${withRules.size} шт.)"))
+                }.onFailure { err ->
+                    toast("Не удалось поделиться: ${err.message}")
+                }
+            }.onFailure { err ->
+                toast("Ошибка экспорта: ${err.message}")
+            }
         }
-        startActivity(Intent.createChooser(shareIntent, "Экспорт правил (${withRules.size} шт.)"))
     }
 
     private fun shareLogsZip(app: UpReInstApp) {
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-        val exportsDir = File(requireContext().cacheDir, "exports").apply { mkdirs() }
-        val cutoff = System.currentTimeMillis() - 86_400_000L
-        exportsDir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { runCatching { it.delete() } }
-        val outZip = File(exportsDir, "UpReInst_logs_$stamp.zip")
         viewLifecycleOwner.lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
-                runCatching { AppLog.exportLogsZip(app, app.settings, outZip) }
-            }
-            if (!isAdded) return@launch
-            res.onSuccess { file ->
-                val uri = FileProvider.getUriForFile(
-                    requireContext(),
-                    "${requireContext().packageName}.fileprovider",
-                    file
-                )
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "application/zip"
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(Intent.EXTRA_SUBJECT, file.name)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                runCatching {
+                    val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                    val exportsDir = File(app.cacheDir, "exports").apply { mkdirs() }
+                    val cutoff = System.currentTimeMillis() - 86_400_000L
+                    exportsDir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { runCatching { it.delete() } }
+                    val outZip = File(exportsDir, "UpReInst_logs_$stamp.zip")
+                    AppLog.exportLogsZip(app, app.settings, outZip)
                 }
-                startActivity(Intent.createChooser(shareIntent, "Логи UpReInst (${file.length() / 1024} КБ)"))
+            }
+            if (!isAdded || _binding == null) return@launch
+            res.onSuccess { file ->
+                runCatching {
+                    val uri = FileProvider.getUriForFile(
+                        requireContext(),
+                        "${requireContext().packageName}.fileprovider",
+                        file
+                    )
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/zip"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, file.name)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(shareIntent, "Логи UpReInst (${file.length() / 1024} КБ)"))
+                }.onFailure { err ->
+                    toast("Не удалось поделиться: ${err.message}")
+                }
             }.onFailure { err ->
                 toast("Ошибка экспорта логов: ${err.message}")
             }
@@ -303,7 +339,7 @@ class SettingsFragment : Fragment() {
         b.switchDetailedLogging.isChecked = s.detailedLoggingEnabled
         b.switchSocks5Enabled.isChecked = s.socks5Enabled
         b.editSocks5Host.setText(s.socks5Host)
-        b.editSocks5Port.setText(if (s.socks5Port > 0) s.socks5Port.toString() else "1080")
+        b.editSocks5Port.setText(s.socks5Port.toString())
         b.editSocks5User.setText(s.socks5Username)
         b.editSocks5Pass.setText(s.socks5Password)
         b.versionFooter.text = "UpReInst v${BuildConfig.VERSION_NAME} (Root-only)"
@@ -314,24 +350,30 @@ class SettingsFragment : Fragment() {
         val s = app.settings
         fun fmt(ts: Long) = if (ts > 0L) dateFmt.format(Date(ts)) else "—"
         val all = app.db.recordsFlow.value
-        val localCount = BackupManager(app, app.db, s).listLocalBackups().size
         val ruleCount = all.count { it.customRule?.enabled == true }
         val excludedCount = all.count { it.isExcluded }
         val llmInfo = if (s.llmStaleDays > 0) "${s.llmStaleDays}д" else "авто ${s.autoUpdateIntervalDays}д / руч. ${s.manualReviewIntervalDays}д"
         val proxyInfo = if (s.isSocks5Active()) "${s.socks5Host}:${s.socks5Port}" else "выкл."
         val logInfo = if (s.detailedLoggingEnabled) "подробный" else "обычный"
-        b.statusSummary.text =
-            "Автообн.: ${fmt(s.lastAutoUpdateEpochMs)} • Ручн.: ${fmt(s.lastManualNotifyEpochMs)}\n" +
-            "Бэкап: ${fmt(s.lastBackupEpochMs)} (лок. $localCount/${s.backupKeepCount}) • Drive: ${fmt(s.lastDriveBackupEpochMs)}\n" +
-            "4PDA куки: ${if (s.fourPdaCookie.isNotBlank()) "сохранены" else "нет"} • Правила: $ruleCount • Исключ.: $excludedCount\n" +
-            "Порог LLM: $llmInfo • ABI: ${s.preferredAbi} • Overlay: ${if (app.queueManager.canDrawOverlays()) "OK" else "нет права"}\n" +
-            "SOCKS5: $proxyInfo • Лог: $logInfo (${AppLog.listLogFiles().size} дн.)"
         b.driveStatusText.text = if (s.isDriveConnected()) {
             "Подключён: ${s.driveConnectedEmail.ifBlank { "OAuth OK" }}"
         } else {
             "Не подключён (требуется Client ID из Google Cloud)"
         }
         b.btnDriveConnect.text = if (s.isDriveConnected()) "Отключить Диск" else "Подключить Диск"
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            val (localCount, logDays) = withContext(Dispatchers.IO) {
+                BackupManager(app, app.db, s).listLocalBackups().size to AppLog.listLogFiles().size
+            }
+            if (_binding == null || !isAdded) return@launch
+            b.statusSummary.text =
+                "Автообн.: ${fmt(s.lastAutoUpdateEpochMs)} • Ручн.: ${fmt(s.lastManualNotifyEpochMs)}\n" +
+                "Бэкап: ${fmt(s.lastBackupEpochMs)} (лок. $localCount/${s.backupKeepCount}) • Drive: ${fmt(s.lastDriveBackupEpochMs)}\n" +
+                "4PDA куки: ${if (s.fourPdaCookie.isNotBlank()) "сохранены" else "нет"} • Правила: $ruleCount • Исключ.: $excludedCount\n" +
+                "Порог LLM: $llmInfo • ABI: ${s.preferredAbi} • Overlay: ${if (app.queueManager.canDrawOverlays()) "OK" else "нет права"}\n" +
+                "SOCKS5: $proxyInfo • Лог: $logInfo ($logDays дн.)"
+        }
     }
 
     private fun saveSettings(app: UpReInstApp, silent: Boolean) {
@@ -356,9 +398,18 @@ class SettingsFragment : Fragment() {
         AppLog.detailedEnabled = s.detailedLoggingEnabled
         s.socks5Enabled = b.switchSocks5Enabled.isChecked
         s.socks5Host = b.editSocks5Host.text?.toString().orEmpty()
-        s.socks5Port = b.editSocks5Port.text?.toString()?.toIntOrNull() ?: 1080
+        val parsedPort = b.editSocks5Port.text?.toString()?.toIntOrNull()
+        s.socks5Port = if (parsedPort != null && parsedPort in 1..65535) parsedPort else 1080
         s.socks5Username = b.editSocks5User.text?.toString().orEmpty()
         s.socks5Password = b.editSocks5Pass.text?.toString().orEmpty()
+        // Sync clamped numeric fields back into UI
+        b.editAutoDays.setText(s.autoUpdateIntervalDays.toString())
+        b.editManualDays.setText(s.manualReviewIntervalDays.toString())
+        b.editLlmStaleDays.setText(s.llmStaleDays.toString())
+        b.editBackupDays.setText(s.backupIntervalDays.toString())
+        b.editKeepCount.setText(s.backupKeepCount.toString())
+        b.editReturnDelay.setText(s.autoReturnDelayMs.toString())
+        b.editSocks5Port.setText(s.socks5Port.toString())
         WorkScheduler.scheduleAll(app, s)
         refreshSummary(app)
         if (!silent) toast("Настройки сохранены, расписание обновлено")
@@ -366,13 +417,15 @@ class SettingsFragment : Fragment() {
 
     private fun showRestoreDialog(app: UpReInstApp) {
         viewLifecycleOwner.lifecycleScope.launch {
-            val bm = BackupManager(app, app.db, app.settings)
-            val localFiles = bm.listLocalBackups()
-            val driveFiles = if (app.settings.isDriveConnected()) {
-                withContext(Dispatchers.IO) {
+            val (localFiles, driveFiles) = withContext(Dispatchers.IO) {
+                val bm = BackupManager(app, app.db, app.settings)
+                val local = bm.listLocalBackups()
+                val drive = if (app.settings.isDriveConnected()) {
                     GoogleDriveClient(app.settings).listBackups().getOrDefault(emptyList())
-                }
-            } else emptyList()
+                } else emptyList()
+                local to drive
+            }
+            if (!isAdded || _binding == null) return@launch
 
             val labels = mutableListOf<String>()
             val actions = mutableListOf<() -> Unit>()
@@ -404,10 +457,10 @@ class SettingsFragment : Fragment() {
             .setTitle("Что восстановить?")
             .setItems(options) { _, which ->
                 val withLauncher = which == 1
-                runBusy("Восстановление…") {
+                runBusy("Восстановление…", reloadSettingsAfter = true) {
                     val bm = BackupManager(app, app.db, app.settings)
                     val tmpDriveFile = if (localFile == null) {
-                        File(requireContext().cacheDir, "drive_restore.zip")
+                        File(app.cacheDir, "drive_restore_${System.currentTimeMillis()}.zip")
                     } else null
                     try {
                         val target = localFile ?: run {
@@ -465,13 +518,16 @@ class SettingsFragment : Fragment() {
             .show()
     }
 
-    private fun runBusy(startMsg: String, block: suspend () -> String) {
+    private fun runBusy(startMsg: String, reloadSettingsAfter: Boolean = false, block: suspend () -> String) {
         toast(startMsg)
+        val app = requireActivity().application as UpReInstApp
         viewLifecycleOwner.lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { block() }.getOrElse { "Ошибка: ${it.message}" }
             }
-            if (_binding != null) refreshSummary(requireActivity().application as UpReInstApp)
+            if (_binding != null && isAdded) {
+                if (reloadSettingsAfter) loadFromSettings(app) else refreshSummary(app)
+            }
             toast(result)
         }
     }

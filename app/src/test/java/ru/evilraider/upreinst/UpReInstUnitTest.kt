@@ -718,7 +718,7 @@ class UpReInstUnitTest {
 
         val adguardRule = parsed.first { it.packageOrModuleId == "com.adguard.android" }
         assertEquals(SourceType.CUSTOM_URL, adguardRule.sourceType)
-        assertEquals(UpdatePolicy.AUTO, adguardRule.updatePolicy)
+        assertEquals(UpdatePolicy.MANUAL, adguardRule.updatePolicy)
         assertEquals("https://adguard.com/ru/welcome.html", adguardRule.sourceUrl)
         val agRes = ru.evilraider.upreinst.data.RuleEngine.applyHtmlRule(
             """<div>AdGuard для Android, версия 4.16, пробный период 14 дней</div>""",
@@ -730,7 +730,7 @@ class UpReInstUnitTest {
 
         val skvalexRule = parsed.first { it.packageOrModuleId == "org.skvalex.cr" }
         assertEquals(SourceType.CUSTOM_URL, skvalexRule.sourceType)
-        assertEquals(UpdatePolicy.AUTO, skvalexRule.updatePolicy)
+        assertEquals(UpdatePolicy.MANUAL, skvalexRule.updatePolicy)
         assertEquals("https://callrecorder.skvalex.com/get?hl=ru", skvalexRule.sourceUrl)
         val skRes = ru.evilraider.upreinst.data.RuleEngine.applyHtmlRule(
             """<p style="white-space:pre-wrap;">версия <b>3.8.2</b>:</p>""",
@@ -761,8 +761,8 @@ class UpReInstUnitTest {
             touchpalRule.sourceUrl
         )
 
-        val iconifyRule = parsed.first { it.targetRecordId == "mod:Iconify" }
-        assertEquals("Iconify", iconifyRule.packageOrModuleId)
+        val iconifyRule = parsed.first { it.targetRecordId == "seed:iconify" }
+        assertEquals("com.drdisagree.iconify.foss", iconifyRule.packageOrModuleId)
         assertEquals(ru.evilraider.upreinst.data.EntryType.APP, iconifyRule.entryType)
         assertEquals(SourceType.GITHUB, iconifyRule.sourceType)
         assertEquals(UpdatePolicy.AUTO, iconifyRule.updatePolicy)
@@ -772,5 +772,69 @@ class UpReInstUnitTest {
         assertEquals(SourceType.FOUR_PDA, pingToolsRule.sourceType)
         assertEquals(UpdatePolicy.MANUAL, pingToolsRule.updatePolicy)
         assertEquals("https://4pda.to/forum/index.php?showtopic=398433", pingToolsRule.sourceUrl)
+    }
+
+    @Test
+    fun auditRegressionGuardsHold() {
+        // 1. Transitive 4PDA candidate comparator must not throw TimSort contract error on >= 32 mixed items
+        val mixed = (1..48).map { i ->
+            ru.evilraider.upreinst.net.FourPdaCandidate(
+                origin = ru.evilraider.upreinst.net.CandidateOrigin.RECENT_POST,
+                version = when (i % 3) {
+                    0 -> ""
+                    1 -> "2.0.$i"
+                    else -> "1.0.$i"
+                },
+                title = "mod_$i",
+                author = "a",
+                date = "",
+                postId = i.toLong(),
+                postUrl = "",
+                downloadUrl = "",
+                score = 50,
+                matchedPattern = true
+            )
+        }
+        val (topH, _) = ru.evilraider.upreinst.net.FourPdaParser.selectTopCandidates(mixed, emptyList(), 5, 5)
+        assertEquals(5, topH.size)
+        assertTrue(topH.first().version.startsWith("2.0."))
+
+        // 2. RootShell package validator rejects traversal and malformed names
+        assertTrue(RootShell.isValidAndroidPackage("app.lawnchair"))
+        assertTrue(RootShell.isValidAndroidPackage("ru.evilraider.upreinst"))
+        assertFalse(RootShell.isValidAndroidPackage(".."))
+        assertFalse(RootShell.isValidAndroidPackage("../data"))
+        assertFalse(RootShell.isValidAndroidPackage("a..b"))
+        assertFalse(RootShell.isValidAndroidPackage("single"))
+
+        // 3. URL host check prevents credential leak via query/path spoofing
+        assertTrue(SourceClients.urlHostMatches("https://4pda.to/forum/index.php", "4pda.to"))
+        assertTrue(SourceClients.urlHostMatches("https://api.github.com/repos/a/b", "api.github.com"))
+        assertFalse(SourceClients.urlHostMatches("https://evil.example/?ref=4pda.to", "4pda.to"))
+        assertFalse(SourceClients.urlHostMatches("https://evil.example/api.github.com/repos", "api.github.com"))
+
+        // 4. VersionComparator handles >Int.MAX_VALUE numeric tokens and ISO timestamps with millis/offsets
+        assertTrue(VersionComparator.isNewer("2026122602", "2026122601"))
+        assertTrue(
+            VersionComparator.isUpstreamNewer(
+                "v2.0", "100",
+                upstreamPublishedAt = "2026-12-01T10:00:00.500Z",
+                forkPublishedAt = "2026-12-01T10:00:00Z"
+            )
+        )
+
+        // 5. MANUAL_REVIEW takes priority even when upstreamUpdateAvailable is also set
+        val dual = AppRecord(
+            id = "dual",
+            displayName = "Dual",
+            sourceType = SourceType.GITHUB,
+            sourceUrl = "https://github.com/a/b",
+            installState = InstallState.INSTALLED,
+            isLlmFork = true,
+            upstreamUpdateAvailable = true,
+            needsManualReview = true,
+            lastReleaseEpochMs = 1_800_000_000_000L
+        )
+        assertEquals(ru.evilraider.upreinst.data.EntryStatus.MANUAL_REVIEW, dual.resolveStatus(1_800_000_000_000L, 30))
     }
 }

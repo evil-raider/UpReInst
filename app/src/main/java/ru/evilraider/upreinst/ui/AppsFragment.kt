@@ -81,7 +81,7 @@ class AppsFragment : Fragment() {
                 text = filter.label
                 isCheckable = true
                 isCheckedIconVisible = false
-                isChecked = filter == ListFilter.ALL
+                isChecked = filter == currentFilter
                 textSize = 11f
                 chipCornerRadius = 4f * d
                 chipMinHeight = 27f * d
@@ -132,11 +132,13 @@ class AppsFragment : Fragment() {
         }
 
         b.btnQueueToggle.setOnClickListener {
-            val q = app.db.getQueueState()
-            if (q.paused) app.queueManager.resumeQueue() else app.queueManager.pauseQueue()
+            val q = app.db.queueFlow.value
+            app.appScope.launch {
+                if (q.paused) app.queueManager.resumeQueue() else app.queueManager.pauseQueue()
+            }
         }
         b.btnQueueStop.setOnClickListener {
-            app.queueManager.stopQueue()
+            app.appScope.launch { app.queueManager.stopQueue() }
         }
 
         b.swipeRefresh.setOnRefreshListener {
@@ -186,7 +188,7 @@ class AppsFragment : Fragment() {
         if (app.db.recordsFlow.value.none { it.installState == InstallState.INSTALLED }) {
             viewLifecycleOwner.lifecycleScope.launch {
                 withContext(Dispatchers.IO) {
-                    DeviceSyncManager(app, app.db).syncAll()
+                    runCatching { DeviceSyncManager(app, app.db).syncAll() }
                 }
             }
         }
@@ -234,26 +236,32 @@ class AppsFragment : Fragment() {
             .setTitle(rec.displayName)
             .setMessage(details)
             .setPositiveButton("Карточка") { _, _ ->
-                RecordEditorSheet.newInstance(rec.id).show(parentFragmentManager, "edit")
+                if (isAdded) RecordEditorSheet.newInstance(rec.id).show(parentFragmentManager, "edit")
             }
             .setNegativeButton("Закрыть", null)
         if (rec.sourceType == SourceType.FOUR_PDA && rec.effectiveOpenUrl().isNotBlank()) {
             builder.setNeutralButton("Кандидаты 4PDA") { _, _ ->
+                if (_binding == null || !isAdded) return@setNeutralButton
                 viewLifecycleOwner.lifecycleScope.launch {
                     val cached = ru.evilraider.upreinst.net.SourceClients.cachedFourPdaCandidates[rec.id]
-                    val cands = if (cached != null && (cached.first.isNotEmpty() || cached.second.isNotEmpty())) {
-                        cached.first + cached.second
+                    val candsRes = if (cached != null && (cached.first.isNotEmpty() || cached.second.isNotEmpty())) {
+                        Result.success(cached.first + cached.second)
                     } else {
                         toast("Ищу кандидатов на 4PDA…")
                         withContext(Dispatchers.IO) {
-                            val r = ru.evilraider.upreinst.net.SourceClients.checkFourPda(
-                                rec, app.settings.fourPdaCookie, preferredAbi = app.settings.preferredAbi
-                            )
-                            r.headerCandidates + r.recentCandidates
+                            runCatching {
+                                val r = ru.evilraider.upreinst.net.SourceClients.checkFourPda(
+                                    rec, app.settings.fourPdaCookie, preferredAbi = app.settings.preferredAbi
+                                )
+                                r.headerCandidates + r.recentCandidates
+                            }
                         }
                     }
-                    if (isAdded) {
+                    if (!isAdded || _binding == null) return@launch
+                    candsRes.onSuccess { cands ->
                         FourPdaCandidatePicker.show(requireContext(), viewLifecycleOwner.lifecycleScope, app, rec, cands)
+                    }.onFailure { err ->
+                        toast("Ошибка поиска на 4PDA: ${err.message}")
                     }
                 }
             }
@@ -285,18 +293,23 @@ class AppsFragment : Fragment() {
         }
         viewLifecycleOwner.lifecycleScope.launch {
             toast("Проверяю и устанавливаю: ${rec.displayName}…")
-            val result = withContext(Dispatchers.IO) {
-                UpdateEngine(app, app.db, app.settings).runFullCycleForRecord(rec)
+            val resultRes = withContext(Dispatchers.IO) {
+                runCatching { UpdateEngine(app, app.db, app.settings).runFullCycleForRecord(rec) }
             }
-            toast("${rec.displayName}: ${result.message}")
-            if (isAdded && !result.installed && result.fourPdaCandidates.isNotEmpty()) {
-                FourPdaCandidatePicker.show(
-                    requireContext(),
-                    viewLifecycleOwner.lifecycleScope,
-                    app,
-                    result.record,
-                    result.fourPdaCandidates
-                )
+            if (!isAdded || _binding == null) return@launch
+            resultRes.onSuccess { result ->
+                toast("${rec.displayName}: ${result.message}")
+                if (!result.installed && result.fourPdaCandidates.isNotEmpty()) {
+                    FourPdaCandidatePicker.show(
+                        requireContext(),
+                        viewLifecycleOwner.lifecycleScope,
+                        app,
+                        result.record,
+                        result.fourPdaCandidates
+                    )
+                }
+            }.onFailure { err ->
+                toast("${rec.displayName}: ошибка ${err.message}")
             }
         }
     }
@@ -304,7 +317,7 @@ class AppsFragment : Fragment() {
     private fun checkRootAsync() {
         viewLifecycleOwner.lifecycleScope.launch {
             val ok = withContext(Dispatchers.IO) { RootShell.isRootAvailable() }
-            if (_binding != null) {
+            if (_binding != null && isAdded) {
                 val ctx = requireContext()
                 b.pillRoot.text = "Root"
                 b.pillRoot.backgroundTintList = ColorStateList.valueOf(
@@ -374,7 +387,9 @@ class AppsFragment : Fragment() {
         b.queueBanner.visibility = View.VISIBLE
         val idx = (q.currentIndex + 1).coerceAtMost(q.itemIds.size)
         val total = q.itemIds.size
-        val curName = q.currentItemId?.let { app.db.getById(it)?.displayName }.orEmpty()
+        val curName = q.currentItemId?.let { id ->
+            app.db.recordsFlow.value.firstOrNull { it.id == id }?.displayName
+        }.orEmpty()
         b.queueBannerText.text = if (q.paused) {
             "Пауза $idx/$total: $curName"
         } else {
@@ -391,15 +406,16 @@ class AppsFragment : Fragment() {
         val activeTotal = records.size - excludedTotal
 
         val filtered = records.filter { rec ->
+            val notFrozenOrExcluded = !rec.isExcluded && rec.updatePolicy != UpdatePolicy.FREEZE
             val matchFilter = when (currentFilter) {
                 ListFilter.EXCLUDED -> rec.isExcluded
                 ListFilter.ALL -> !rec.isExcluded || q.isNotBlank()
-                ListFilter.ERROR -> !rec.isExcluded && rec.lastError.isNotBlank()
+                ListFilter.ERROR -> notFrozenOrExcluded && rec.lastError.isNotBlank()
                 ListFilter.LLM -> !rec.isExcluded && rec.isLlm
-                ListFilter.NOT_INSTALLED -> !rec.isExcluded && rec.installState == InstallState.NOT_INSTALLED
+                ListFilter.NOT_INSTALLED -> notFrozenOrExcluded && rec.installState == InstallState.NOT_INSTALLED
                 ListFilter.UNKNOWN -> !rec.isExcluded && rec.hasMissingSourceConfig()
-                ListFilter.MANUAL -> !rec.isExcluded && rec.shouldAppearInManualQueue()
-                ListFilter.AUTO -> !rec.isExcluded && rec.hasAutoUpdateReady
+                ListFilter.MANUAL -> notFrozenOrExcluded && rec.shouldAppearInManualQueue()
+                ListFilter.AUTO -> notFrozenOrExcluded && rec.hasAutoUpdateReady
                 ListFilter.GITHUB -> !rec.isExcluded && !rec.isLlm && rec.sourceType == SourceType.GITHUB
                 ListFilter.FOUR_PDA -> !rec.isExcluded && rec.sourceType == SourceType.FOUR_PDA
                 ListFilter.TELEGRAM -> !rec.isExcluded && rec.sourceType == SourceType.TELEGRAM
@@ -432,6 +448,7 @@ class AppsFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        _binding?.appsRecycler?.adapter = null
         _binding = null
         super.onDestroyView()
     }

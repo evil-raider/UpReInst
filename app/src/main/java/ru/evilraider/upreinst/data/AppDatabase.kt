@@ -43,14 +43,50 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         // Schema uses JSON payload documents so future fields are backward-compatible.
     }
 
-    @Synchronized
-    fun warmUp(settings: SettingsStore) {
+    @Volatile
+    private var attachedSettings: SettingsStore? = null
+
+    private var warmedUp: Boolean = false
+
+    fun attachSettings(settings: SettingsStore) {
+        attachedSettings = settings
+    }
+
+    private fun ensureWarmedUpLocked() {
+        if (warmedUp) return
+        val settings = attachedSettings ?: return
+        warmedUp = true
         if (!settings.seedInitialized && getAllRecordsInternal().isEmpty()) {
-            upsertAll(PresetSeedData.createInitialRecords())
+            upsertAllInternal(PresetSeedData.createInitialRecords())
             settings.seedInitialized = true
         }
         runMigrations()
+    }
+
+    @Synchronized
+    fun warmUp(settings: SettingsStore) {
+        attachedSettings = settings
+        ensureWarmedUpLocked()
         reloadFlows()
+    }
+
+    private fun upsertAllInternal(records: List<AppRecord>) {
+        if (records.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (record in records) {
+                val cv = ContentValues().apply {
+                    put("id", record.id)
+                    put("payload", record.toJson().toString())
+                    put("pkg", record.packageOrModuleId)
+                }
+                db.insertWithOnConflict("records", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     private fun runMigrations() {
@@ -61,7 +97,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
             .associateBy { it.packageOrModuleId.lowercase() }
         var changed = false
         val toDelete = mutableListOf<String>()
-        val toUpsert = mutableListOf<AppRecord>()
+        val toUpsert = LinkedHashMap<String, AppRecord>()
 
         val ghostToRealPkg = mapOf(
             "sk.michalec.simpledigiclockwidget" to "sk.michalec.DigiClockWidgetPro",
@@ -75,9 +111,9 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 changed = true
                 continue
             }
-            var updated = rec
+            var updated = toUpsert[rec.id] ?: rec
             val fixedPkg = PresetSeedData.LEGACY_SEED_PACKAGE_FIXES[rec.id]
-            if (fixedPkg != null && rec.packageOrModuleId != fixedPkg) {
+            if (fixedPkg != null && updated.packageOrModuleId != fixedPkg) {
                 updated = updated.copy(packageOrModuleId = fixedPkg)
             }
             val cleanedName = updated.displayName
@@ -139,7 +175,8 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 }
                 val realPkg = ghostToRealPkg[updated.packageOrModuleId.lowercase()]
                 if (realPkg != null && updated.installState != InstallState.INSTALLED && updated.id.startsWith("seed:")) {
-                    val realRec = byPkgLower[realPkg.lowercase()]
+                    val realRecBase = byPkgLower[realPkg.lowercase()]
+                    val realRec = realRecBase?.let { toUpsert[it.id] ?: it }
                     if (realRec != null && realRec.installState == InstallState.INSTALLED) {
                         // Preserve any user-entered 4PDA topic link/regex onto the real Pro record before removing ghost
                         if (realRec.sourceUrl.isBlank() && updated.sourceUrl.isNotBlank()) {
@@ -150,8 +187,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                                 needsManualReview = false,
                                 manualReason = ""
                             )
-                            val existingIdx = toUpsert.indexOfFirst { it.id == mergedReal.id }
-                            if (existingIdx >= 0) toUpsert[existingIdx] = mergedReal else toUpsert.add(mergedReal)
+                            toUpsert[mergedReal.id] = mergedReal
                             changed = true
                         }
                         toDelete.add(updated.id)
@@ -165,14 +201,16 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 val dupId = "app:$fixedPkg"
                 if (current.any { it.id == dupId } && rec.id != dupId) {
                     toDelete.add(dupId)
+                    changed = true
                 }
                 val dupModId = "mod:$fixedPkg"
                 if (current.any { it.id == dupModId } && rec.id != dupModId) {
                     toDelete.add(dupModId)
+                    changed = true
                 }
             }
-            if (updated != rec && toUpsert.none { it.id == updated.id }) {
-                toUpsert.add(updated)
+            if (updated != rec) {
+                toUpsert[updated.id] = updated
                 changed = true
             }
         }
@@ -184,7 +222,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 for (id in toDelete.distinct()) {
                     db.delete("records", "id = ?", arrayOf(id))
                 }
-                for (r in toUpsert) {
+                for (r in toUpsert.values) {
                     val cv = ContentValues().apply {
                         put("id", r.id)
                         put("payload", r.toJson().toString())
@@ -222,12 +260,16 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
 
     @Synchronized
     fun reloadFlows() {
+        ensureWarmedUpLocked()
         _recordsFlow.value = getAllRecordsInternal()
         _queueFlow.value = getQueueStateInternal()
     }
 
     @Synchronized
-    fun getAllRecords(): List<AppRecord> = getAllRecordsInternal()
+    fun getAllRecords(): List<AppRecord> {
+        ensureWarmedUpLocked()
+        return getAllRecordsInternal()
+    }
 
     private fun getAllRecordsInternal(): List<AppRecord> {
         val list = mutableListOf<AppRecord>()
@@ -243,6 +285,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
 
     @Synchronized
     fun getById(id: String): AppRecord? {
+        ensureWarmedUpLocked()
         readableDatabase.rawQuery("SELECT payload FROM records WHERE id = ?", arrayOf(id)).use { c ->
             if (c.moveToFirst()) {
                 return runCatching { AppRecord.fromJson(JSONObject(c.getString(0))) }.getOrNull()
@@ -252,11 +295,13 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
     }
 
     @Synchronized
-    fun getByPackageOrModuleId(pkg: String): AppRecord? {
+    fun getByPackageOrModuleId(pkg: String, entryType: EntryType? = null): AppRecord? {
         if (pkg.isBlank()) return null
+        ensureWarmedUpLocked()
         readableDatabase.rawQuery("SELECT payload FROM records WHERE LOWER(pkg) = LOWER(?)", arrayOf(pkg)).use { c ->
-            if (c.moveToFirst()) {
-                return runCatching { AppRecord.fromJson(JSONObject(c.getString(0))) }.getOrNull()
+            while (c.moveToNext()) {
+                val rec = runCatching { AppRecord.fromJson(JSONObject(c.getString(0))) }.getOrNull() ?: continue
+                if (entryType == null || rec.entryType == entryType) return rec
             }
         }
         return null
@@ -264,6 +309,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
 
     @Synchronized
     fun upsert(record: AppRecord) {
+        ensureWarmedUpLocked()
         val cv = ContentValues().apply {
             put("id", record.id)
             put("payload", record.toJson().toString())
@@ -276,21 +322,8 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
     @Synchronized
     fun upsertAll(records: List<AppRecord>) {
         if (records.isEmpty()) return
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
-            for (record in records) {
-                val cv = ContentValues().apply {
-                    put("id", record.id)
-                    put("payload", record.toJson().toString())
-                    put("pkg", record.packageOrModuleId)
-                }
-                db.insertWithOnConflict("records", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-            }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
-        }
+        ensureWarmedUpLocked()
+        upsertAllInternal(records)
         _recordsFlow.value = getAllRecordsInternal()
     }
 

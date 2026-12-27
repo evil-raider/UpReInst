@@ -14,7 +14,7 @@ import ru.evilraider.upreinst.work.WorkScheduler
 
 class UpReInstApp : Application() {
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     lateinit var settings: SettingsStore
         private set
@@ -25,17 +25,37 @@ class UpReInstApp : Application() {
     lateinit var queueManager: QueueManager
         private set
 
+    private val packageReceiver = ru.evilraider.upreinst.receiver.PackageEventReceiver()
+
     override fun onCreate() {
         super.onCreate()
         settings = SettingsStore(this)
         AppLog.init(this, settings.detailedLoggingEnabled)
         ru.evilraider.upreinst.net.SourceClients.proxySettingsProvider = { settings }
-        db = AppDatabase(this)
+        db = AppDatabase(this).also { it.attachSettings(settings) }
         queueManager = QueueManager(this, db)
         Notifier.createChannels(this)
+        registerPackageReceiver()
         WorkScheduler.scheduleAll(this, settings)
         appScope.launch {
             db.warmUp(settings)
+        }
+    }
+
+    private fun registerPackageReceiver() {
+        val filter = android.content.IntentFilter().apply {
+            addAction(android.content.Intent.ACTION_PACKAGE_ADDED)
+            addAction(android.content.Intent.ACTION_PACKAGE_REPLACED)
+            addAction(android.content.Intent.ACTION_PACKAGE_REMOVED)
+            addDataScheme("package")
+        }
+        runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(
+                this,
+                packageReceiver,
+                filter,
+                androidx.core.content.ContextCompat.RECEIVER_EXPORTED
+            )
         }
     }
 }

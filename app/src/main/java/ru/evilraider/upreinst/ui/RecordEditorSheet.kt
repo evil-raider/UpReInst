@@ -66,10 +66,8 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
                 behavior.isHideable = true
                 behavior.addBottomSheetCallback(object : BottomSheetBehavior.BottomSheetCallback() {
                     override fun onStateChanged(bottomSheet: View, newState: Int) {
-                        if (newState == BottomSheetBehavior.STATE_DRAGGING && hasUnsavedChanges()) {
-                            behavior.state = BottomSheetBehavior.STATE_EXPANDED
-                            attemptClose()
-                        } else if (newState == BottomSheetBehavior.STATE_HIDDEN && !allowCloseWithoutPrompt) {
+                        if (_binding == null || !isAdded) return
+                        if (newState == BottomSheetBehavior.STATE_HIDDEN && !allowCloseWithoutPrompt) {
                             behavior.state = BottomSheetBehavior.STATE_EXPANDED
                             attemptClose()
                         }
@@ -169,6 +167,7 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             }
             b.btnSheetCapture.setOnClickListener {
                 val formRec = buildRecordFromForm(rec.id)
+                existing = formRec
                 app.db.upsert(formRec)
                 initialSnapshot = captureFormSnapshot()
                 val url = formRec.effectiveOpenUrl().ifBlank { "https://4pda.to/forum/" }
@@ -185,16 +184,21 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
                     toast(blockReason)
                     return@setOnClickListener
                 }
+                existing = updatedInput
                 app.db.upsert(updatedInput)
                 initialSnapshot = captureFormSnapshot()
                 b.btnSheetRunCycle.isEnabled = false
                 viewLifecycleOwner.lifecycleScope.launch {
                     toast("Проверяю и устанавливаю…")
-                    val result = withContext(Dispatchers.IO) {
-                        UpdateEngine(app, app.db, app.settings).runFullCycleForRecord(updatedInput)
+                    val resultRes = withContext(Dispatchers.IO) {
+                        runCatching { UpdateEngine(app, app.db, app.settings).runFullCycleForRecord(updatedInput) }
                     }
-                    if (isAdded) {
-                        b.btnSheetRunCycle.isEnabled = true
+                    if (!isAdded || _binding == null) return@launch
+                    b.btnSheetRunCycle.isEnabled = true
+                    resultRes.onFailure { err ->
+                        toast("Ошибка: ${err.message}")
+                    }.onSuccess { result ->
+                        existing = result.record
                         toast(result.message)
                         if (result.installed) {
                             allowCloseWithoutPrompt = true
@@ -220,9 +224,10 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
                 }
             }
             b.btnSheetDefer.setOnClickListener {
-                val newDefer = !rec.deferredUntilManualCycle
+                val latest = existing ?: rec
+                val newDefer = !latest.deferredUntilManualCycle
                 app.db.upsert(
-                    rec.copy(
+                    latest.copy(
                         deferredUntilManualCycle = newDefer,
                         deferredAtEpochMs = if (newDefer) System.currentTimeMillis() else 0L
                     )
@@ -324,10 +329,15 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
                         .setTitle("Google Play")
                         .setMessage(msg)
                         .setPositiveButton("Привязать") { _, _ ->
+                            if (!isAdded || _binding == null) return@setPositiveButton
                             b.spinnerSourceType.setSelection(sourceTypes.indexOf(SourceType.GOOGLE_PLAY).coerceAtLeast(0))
                             b.spinnerPolicy.setSelection(policies.indexOf(UpdatePolicy.STORE_AUTO).coerceAtLeast(0))
                             b.editSourceUrl.setText(playUrl)
-                            b.btnSheetTitleOpen.text = (existing?.displayName ?: info.title)
+                            val title = existing?.displayName ?: info.title
+                            b.btnSheetTitleOpen.text = title
+                            if (existing == null && b.editName.text.isNullOrBlank()) {
+                                b.editName.setText(info.title)
+                            }
                             toast("Привязано к Google Play — нажми «Сохранить»")
                         }
                         .setNegativeButton("Отмена", null)
@@ -357,17 +367,27 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
                         .setTitle("RuStore")
                         .setMessage(msg)
                         .setPositiveButton("Авто (Root)") { _, _ ->
+                            if (!isAdded || _binding == null) return@setPositiveButton
                             b.spinnerSourceType.setSelection(sourceTypes.indexOf(SourceType.RUSTORE).coerceAtLeast(0))
                             b.spinnerPolicy.setSelection(policies.indexOf(UpdatePolicy.AUTO).coerceAtLeast(0))
                             b.editSourceUrl.setText(rsUrl)
-                            b.btnSheetTitleOpen.text = (existing?.displayName ?: info.appName.ifBlank { pkg })
+                            val title = info.appName.ifBlank { pkg }
+                            b.btnSheetTitleOpen.text = existing?.displayName ?: title
+                            if (existing == null && b.editName.text.isNullOrBlank()) {
+                                b.editName.setText(title)
+                            }
                             toast("Привязано к RuStore (Root) — нажми «Сохранить»")
                         }
                         .setNeutralButton("Авто (магазин)") { _, _ ->
+                            if (!isAdded || _binding == null) return@setNeutralButton
                             b.spinnerSourceType.setSelection(sourceTypes.indexOf(SourceType.RUSTORE).coerceAtLeast(0))
                             b.spinnerPolicy.setSelection(policies.indexOf(UpdatePolicy.STORE_AUTO).coerceAtLeast(0))
                             b.editSourceUrl.setText(rsUrl)
-                            b.btnSheetTitleOpen.text = (existing?.displayName ?: info.appName.ifBlank { pkg })
+                            val title = info.appName.ifBlank { pkg }
+                            b.btnSheetTitleOpen.text = existing?.displayName ?: title
+                            if (existing == null && b.editName.text.isNullOrBlank()) {
+                                b.editName.setText(title)
+                            }
                             toast("Привязано к RuStore (сам магазин) — нажми «Сохранить»")
                         }
                         .setNegativeButton("Отмена", null)
@@ -396,22 +416,22 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
     )
 
     private fun hasUnsavedChanges(): Boolean =
-        initialSnapshot != null && captureFormSnapshot() != initialSnapshot
+        _binding != null && initialSnapshot != null && captureFormSnapshot() != initialSnapshot
 
     private fun attemptClose() {
-        if (allowCloseWithoutPrompt || !hasUnsavedChanges()) {
+        if (_binding == null || allowCloseWithoutPrompt || !hasUnsavedChanges()) {
             allowCloseWithoutPrompt = true
             dismissAllowingStateLoss()
             return
         }
-        if (promptShowing) return
+        if (promptShowing || !isAdded) return
         promptShowing = true
         AlertDialog.Builder(requireContext())
             .setTitle("Не сохранено")
             .setMessage("Сохранить изменения перед закрытием?")
             .setPositiveButton("Сохранить") { _, _ ->
                 promptShowing = false
-                saveAndClose()
+                if (_binding != null && isAdded) saveAndClose()
             }
             .setNegativeButton("Не сохранять") { _, _ ->
                 promptShowing = false

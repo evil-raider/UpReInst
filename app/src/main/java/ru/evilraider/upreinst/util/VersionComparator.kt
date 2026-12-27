@@ -35,7 +35,7 @@ object VersionComparator {
      * Extracts numeric token segments representing the primary semantic version.
      * Handles Xposed-Modules-Repo tags like "7-0.7.0" (prefers dotted part "0.7.0").
      */
-    fun extractVersionTokens(raw: String?): List<Int> {
+    fun extractVersionTokens(raw: String?): List<Long> {
         val cleaned = normalize(raw)
         if (cleaned.isBlank()) return emptyList()
 
@@ -44,7 +44,7 @@ object VersionComparator {
         val candidate = dotted ?: cleaned
         return NUM_REGEX.findAll(candidate)
             .take(5)
-            .mapNotNull { it.value.toIntOrNull() }
+            .mapNotNull { it.value.toLongOrNull() }
             .toList()
     }
 
@@ -85,8 +85,8 @@ object VersionComparator {
         if (cTokens.isNotEmpty() && curTokens.isNotEmpty()) {
             val maxLen = maxOf(cTokens.size, curTokens.size)
             for (i in 0 until maxLen) {
-                val a = cTokens.getOrElse(i) { 0 }
-                val b = curTokens.getOrElse(i) { 0 }
+                val a = cTokens.getOrElse(i) { 0L }
+                val b = curTokens.getOrElse(i) { 0L }
                 if (a != b) return a.compareTo(b)
             }
             val (cKind, cNum) = extractSuffixRank(cNorm)
@@ -108,7 +108,7 @@ object VersionComparator {
         }
         val maxLen = maxOf(aTok.size, bTok.size)
         for (i in 0 until maxLen) {
-            if (aTok.getOrElse(i) { 0 } != bTok.getOrElse(i) { 0 }) return false
+            if (aTok.getOrElse(i) { 0L } != bTok.getOrElse(i) { 0L }) return false
         }
         return true
     }
@@ -117,6 +117,14 @@ object VersionComparator {
         if (text.isNullOrBlank()) return null
         VERSION_IN_TEXT.find(text)?.groupValues?.getOrNull(1)?.let { return it }
         return VERSION_UNDERSCORE_IN_TEXT.find(text)?.groupValues?.getOrNull(1)?.replace('_', '.')
+    }
+
+    private fun parseIsoEpochMs(raw: String): Long? {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return null
+        runCatching { java.time.Instant.parse(trimmed).toEpochMilli() }.getOrNull()?.let { return it }
+        runCatching { java.time.ZonedDateTime.parse(trimmed).toInstant().toEpochMilli() }.getOrNull()?.let { return it }
+        return null
     }
 
     /**
@@ -137,6 +145,11 @@ object VersionComparator {
         val schemeMismatch = (upTok.size >= 2 && forkTok.size == 1) ||
             (forkTok.size >= 2 && upTok.size == 1)
         if (schemeMismatch && upstreamPublishedAt.isNotBlank() && forkPublishedAt.isNotBlank()) {
+            val upMs = parseIsoEpochMs(upstreamPublishedAt)
+            val forkMs = parseIsoEpochMs(forkPublishedAt)
+            if (upMs != null && forkMs != null) {
+                return upMs > forkMs
+            }
             return upstreamPublishedAt > forkPublishedAt
         }
         return isNewer(upstreamTag, forkTag)

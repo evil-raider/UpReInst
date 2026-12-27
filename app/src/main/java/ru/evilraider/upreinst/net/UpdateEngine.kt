@@ -173,17 +173,23 @@ class UpdateEngine(
                         assetRegexes = record.orderedSearchPatterns().ifEmpty { listOf("\\.zip$") }
                     )
                     relRes.onSuccess { rel ->
-                        val isNewer = record.installedVersion.isBlank() ||
+                        val isNewer = record.installState != InstallState.INSTALLED ||
+                            record.installedVersion.isBlank() ||
                             VersionComparator.isNewer(rel.tag, record.installedVersion)
+                        val assetMissing = isNewer && rel.assetUrl.isBlank()
+                        val autoReady = isNewer && rel.assetUrl.isNotBlank() &&
+                            record.updatePolicy == UpdatePolicy.AUTO
                         updated = updated.copy(
                             latestVersion = rel.tag,
                             latestAssetUrl = rel.assetUrl,
-                            hasAutoUpdateReady = isNewer && rel.assetUrl.isNotBlank() &&
-                                record.updatePolicy == UpdatePolicy.AUTO,
-                            needsManualReview = isNewer && record.updatePolicy == UpdatePolicy.MANUAL,
-                            manualReason = if (isNewer && record.updatePolicy == UpdatePolicy.MANUAL) {
-                                "Доступна ${rel.tag} (уст. ${record.installedVersion}, ручной режим) — нажми ↓ для установки"
-                            } else "",
+                            hasAutoUpdateReady = autoReady,
+                            needsManualReview = assetMissing || (isNewer && record.updatePolicy == UpdatePolicy.MANUAL),
+                            manualReason = when {
+                                assetMissing -> "KernelSU ${rel.tag}: не найден ZIP-архив модуля — открой релиз вручную"
+                                isNewer && record.updatePolicy == UpdatePolicy.MANUAL ->
+                                    "Доступна ${rel.tag} (уст. ${record.installedVersion}, ручной режим) — нажми ↓ для установки"
+                                else -> ""
+                            },
                             lastError = ""
                         )
                     }.onFailure { err ->
@@ -194,7 +200,7 @@ class UpdateEngine(
 
             SourceType.RUSTORE -> {
                 val pkg = record.packageOrModuleId.ifBlank {
-                    record.effectiveOpenUrl().substringAfter("/app/").substringBefore("?").substringBefore("/")
+                    record.effectiveOpenUrl().substringAfter("/app/", "").substringBefore("?").substringBefore("/")
                 }
                 if (pkg.isBlank()) {
                     updated = updated.copy(lastError = "RuStore: не указан packageName")
@@ -205,12 +211,14 @@ class UpdateEngine(
                             record.installedVersion.isBlank() ||
                             VersionComparator.isNewer(ver, record.installedVersion)
                         var dlUrl = ""
+                        var dlTried = false
                         if (isNewer && info.appId > 0L && record.updatePolicy == UpdatePolicy.AUTO) {
+                            dlTried = true
                             SourceClients.fetchRuStoreDownloadUrl(info.appId)
                                 .onSuccess { dlUrl = it }
                                 .onFailure { AppLog.log("RuStore", "dl link $pkg: ${it.message}") }
                         }
-                        val canAutoInstall = dlUrl.isNotBlank() || info.appId > 0L
+                        val canAutoInstall = dlUrl.isNotBlank() || (!dlTried && info.appId > 0L)
                         updated = updated.copy(
                             latestVersion = ver,
                             latestAssetUrl = dlUrl.ifBlank { if (!isNewer) "" else updated.latestAssetUrl },
@@ -245,41 +253,45 @@ class UpdateEngine(
                     cookie = settings.fourPdaCookie,
                     preferredAbi = settings.preferredAbi
                 )
-                val foundVer = res.foundVersion.orEmpty()
-                val isNewer = foundVer.isNotBlank() && (
-                    record.installState != InstallState.INSTALLED ||
-                        record.installedVersion.isBlank() ||
-                        VersionComparator.isNewer(foundVer, record.installedVersion)
+                if (res.isNetworkError) {
+                    updated = updated.copy(lastError = res.message)
+                } else {
+                    val foundVer = res.foundVersion.orEmpty()
+                    val isNewer = foundVer.isNotBlank() && (
+                        record.installState != InstallState.INSTALLED ||
+                            record.installedVersion.isBlank() ||
+                            VersionComparator.isNewer(foundVer, record.installedVersion)
+                        )
+                    val isAutoReady = !res.requiresManual && isNewer && !res.downloadUrl.isNullOrBlank() &&
+                        record.updatePolicy == UpdatePolicy.AUTO
+                    val needsManual = when {
+                        isAutoReady -> false
+                        foundVer.isBlank() -> res.requiresManual
+                        !isNewer -> false
+                        else -> res.requiresManual || record.updatePolicy == UpdatePolicy.MANUAL || res.downloadUrl.isNullOrBlank()
+                    }
+                    val clearReason = when {
+                        !needsManual -> ""
+                        foundVer.isBlank() -> res.message
+                        res.downloadUrl.isNullOrBlank() ->
+                            "Найдена $foundVer (уст. ${record.installedVersion}), но в посте 4PDA нет прямой ссылки на APK — открой пост и скачай вручную"
+                        record.updatePolicy == UpdatePolicy.MANUAL ->
+                            "Доступна $foundVer (уст. ${record.installedVersion}, ручной режим) — нажми ↓ для установки"
+                        settings.fourPdaCookie.isBlank() ->
+                            "Найдена $foundVer (уст. ${record.installedVersion}), но нет куки 4PDA — войди в Настройках"
+                        else ->
+                            "Найдена $foundVer (уст. ${record.installedVersion}), но кандидат ненадёжный — нажми «Проверь!» и выбери нужный"
+                    }
+                    updated = updated.copy(
+                        latestVersion = foundVer.ifBlank { updated.latestVersion },
+                        latestAssetUrl = res.downloadUrl.orEmpty(),
+                        latestPostUrl = res.postUrl.orEmpty().ifBlank { updated.latestPostUrl },
+                        hasAutoUpdateReady = isAutoReady,
+                        needsManualReview = needsManual,
+                        manualReason = clearReason,
+                        lastError = ""
                     )
-                val isAutoReady = !res.requiresManual && isNewer && !res.downloadUrl.isNullOrBlank() &&
-                    record.updatePolicy == UpdatePolicy.AUTO
-                val needsManual = when {
-                    isAutoReady -> false
-                    foundVer.isBlank() -> res.requiresManual
-                    !isNewer -> false
-                    else -> res.requiresManual || record.updatePolicy == UpdatePolicy.MANUAL || res.downloadUrl.isNullOrBlank()
                 }
-                val clearReason = when {
-                    !needsManual -> ""
-                    foundVer.isBlank() -> res.message
-                    res.downloadUrl.isNullOrBlank() ->
-                        "Найдена $foundVer (уст. ${record.installedVersion}), но в посте 4PDA нет прямой ссылки на APK — открой пост и скачай вручную"
-                    record.updatePolicy == UpdatePolicy.MANUAL ->
-                        "Доступна $foundVer (уст. ${record.installedVersion}, ручной режим) — нажми ↓ для установки"
-                    settings.fourPdaCookie.isBlank() ->
-                        "Найдена $foundVer (уст. ${record.installedVersion}), но нет куки 4PDA — войди в Настройках"
-                    else ->
-                        "Найдена $foundVer (уст. ${record.installedVersion}), но кандидат ненадёжный — нажми «Проверь!» и выбери нужный"
-                }
-                updated = updated.copy(
-                    latestVersion = foundVer.ifBlank { updated.latestVersion },
-                    latestAssetUrl = res.downloadUrl.orEmpty(),
-                    latestPostUrl = res.postUrl.orEmpty().ifBlank { updated.latestPostUrl },
-                    hasAutoUpdateReady = isAutoReady,
-                    needsManualReview = needsManual,
-                    manualReason = clearReason,
-                    lastError = ""
-                )
             }
 
             SourceType.DIRECT_APK -> {
@@ -287,13 +299,16 @@ class UpdateEngine(
                 if (url.isNotBlank()) {
                     SourceClients.fetchDirectHeadInfo(url).onSuccess { info ->
                         val changed = record.lastHeadSignature.isNotBlank() && record.lastHeadSignature != info.signature
+                        val stillPending = changed ||
+                            record.hasAutoUpdateReady ||
+                            (record.needsManualReview && record.manualReason.startsWith("Файл на сервере"))
                         updated = updated.copy(
                             lastHeadSignature = info.signature,
                             lastReleaseEpochMs = if (info.lastModifiedEpochMs > 0L) info.lastModifiedEpochMs else updated.lastReleaseEpochMs,
                             latestAssetUrl = url,
-                            hasAutoUpdateReady = changed && record.updatePolicy == UpdatePolicy.AUTO,
-                            needsManualReview = changed && record.updatePolicy == UpdatePolicy.MANUAL,
-                            manualReason = if (changed && record.updatePolicy == UpdatePolicy.MANUAL) {
+                            hasAutoUpdateReady = stillPending && record.updatePolicy == UpdatePolicy.AUTO,
+                            needsManualReview = stillPending && record.updatePolicy == UpdatePolicy.MANUAL,
+                            manualReason = if (stillPending && record.updatePolicy == UpdatePolicy.MANUAL) {
                                 "Файл на сервере обновился (ручной режим) — нажми ↓ для установки"
                             } else "",
                             lastError = ""
@@ -307,7 +322,9 @@ class UpdateEngine(
             SourceType.TELEGRAM -> {
                 val tgRes = SourceClients.checkTelegramChannel(record)
                 val match = tgRes.bestMatch
-                if (match != null) {
+                if (tgRes.isNetworkError) {
+                    updated = updated.copy(lastError = tgRes.message)
+                } else if (match != null) {
                     val isNewer = match.version.isBlank() ||
                         record.installedVersion.isBlank() ||
                         VersionComparator.isNewer(match.version, record.installedVersion)
@@ -331,36 +348,7 @@ class UpdateEngine(
             }
 
             SourceType.CUSTOM_URL -> {
-                val customRule = record.customRule?.takeIf { it.enabled && it.hasHtmlSelectors() }
-                val url = record.effectiveOpenUrl()
-                if (customRule != null && url.isNotBlank()) {
-                    SourceClients.checkHtmlWithCustomRule(url, customRule, settings.fourPdaCookie)
-                        .onSuccess { res ->
-                            if (res.error != null) {
-                                updated = updated.copy(lastError = "Правило: ${res.error}")
-                            } else {
-                                val ver = res.version.orEmpty()
-                                val dl = res.downloadUrl.orEmpty()
-                                val isNewer = ver.isNotBlank() && (
-                                    record.installedVersion.isBlank() ||
-                                        VersionComparator.isNewer(ver, record.installedVersion)
-                                    )
-                                updated = updated.copy(
-                                    latestVersion = ver.ifBlank { updated.latestVersion },
-                                    latestAssetUrl = dl.ifBlank { updated.latestAssetUrl },
-                                    latestPostUrl = res.postUrl.orEmpty().ifBlank { updated.latestPostUrl },
-                                    hasAutoUpdateReady = isNewer && dl.isNotBlank() &&
-                                        record.updatePolicy == UpdatePolicy.AUTO,
-                                    needsManualReview = isNewer && (dl.isBlank() || record.updatePolicy == UpdatePolicy.MANUAL),
-                                    manualReason = if (isNewer) "Правило: $ver" else "",
-                                    lastError = ""
-                                )
-                            }
-                        }
-                        .onFailure { err ->
-                            updated = updated.copy(lastError = "Правило: ${err.message}")
-                        }
-                } else if (url.isNotBlank()) {
+                if (record.effectiveOpenUrl().isNotBlank()) {
                     updated = updated.copy(
                         needsManualReview = false,
                         manualReason = "",
@@ -411,13 +399,8 @@ class UpdateEngine(
                             updated = updated.copy(
                                 latestUpstreamVersion = playInfo.updatedLabel.ifBlank { updated.latestUpstreamVersion },
                                 upstreamUpdateAvailable = upNewer,
-                                needsManualReview = when {
-                                    upNewer -> true
-                                    clearStale -> false
-                                    else -> updated.needsManualReview
-                                },
                                 manualReason = when {
-                                    upNewer -> "Апстрим Play обновлён: ${playInfo.updatedLabel}"
+                                    upNewer && updated.manualReason.isBlank() -> "Апстрим Play обновлён: ${playInfo.updatedLabel}"
                                     clearStale -> ""
                                     else -> updated.manualReason
                                 }
@@ -445,13 +428,8 @@ class UpdateEngine(
                         updated = updated.copy(
                             latestUpstreamVersion = upRel.tag,
                             upstreamUpdateAvailable = upNewer,
-                            needsManualReview = when {
-                                upNewer -> true
-                                clearStale -> false
-                                else -> updated.needsManualReview
-                            },
                             manualReason = when {
-                                upNewer -> "Апстрим ${upRel.tag} > форк ${baseline.ifBlank { "?" }}"
+                                upNewer && updated.manualReason.isBlank() -> "Апстрим ${upRel.tag} > форк ${baseline.ifBlank { "?" }}"
                                 clearStale -> ""
                                 else -> updated.manualReason
                             }
@@ -473,13 +451,8 @@ class UpdateEngine(
                         updated = updated.copy(
                             latestUpstreamVersion = label.ifBlank { updated.latestUpstreamVersion },
                             upstreamUpdateAvailable = upNewer,
-                            needsManualReview = when {
-                                upNewer -> true
-                                clearStale -> false
-                                else -> updated.needsManualReview
-                            },
                             manualReason = when {
-                                upNewer -> "Апстрим файл обновлён: $label"
+                                upNewer && updated.manualReason.isBlank() -> "Апстрим файл обновлён: $label"
                                 clearStale -> ""
                                 else -> updated.manualReason
                             }
@@ -640,7 +613,7 @@ class UpdateEngine(
             return FullCycleResult(checked, success = false, installed = false, message = checked.lastError)
         }
 
-        val canAutoInstall = checked.supportsRootAutoInstall()
+        val canAutoInstall = checked.supportsRootAutoInstall() && checked.updatePolicy != UpdatePolicy.STORE_AUTO
         val hasFile = checked.latestAssetUrl.isNotBlank() ||
             (checked.sourceType == SourceType.DIRECT_APK && checked.effectiveOpenUrl().isNotBlank()) ||
             (checked.sourceType == SourceType.RUSTORE && checked.packageOrModuleId.isNotBlank())
@@ -851,7 +824,7 @@ class UpdateEngine(
                 installState = InstallState.INSTALLED,
                 hasAutoUpdateReady = false,
                 lastError = "",
-                needsManualReview = current.upstreamUpdateAvailable,
+                needsManualReview = false,
                 manualReason = if (current.upstreamUpdateAvailable) current.manualReason else "",
                 lastUpdatedAtEpochMs = System.currentTimeMillis()
             )

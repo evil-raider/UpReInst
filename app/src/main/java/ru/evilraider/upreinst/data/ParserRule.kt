@@ -373,16 +373,31 @@ object RulePackManager {
     }
 
     fun parseRulePackBytes(bytes: ByteArray, fileName: String = ""): Result<List<ParserRule>> = runCatching {
+        if (bytes.size > MAX_RULE_IMPORT_BYTES) {
+            throw IllegalStateException("Файл слишком большой (лимит ${MAX_RULE_IMPORT_BYTES / (1024 * 1024)} МБ)")
+        }
         val isZip = fileName.endsWith(".zip", ignoreCase = true) ||
             (bytes.size >= 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte())
         if (isZip) {
             val rules = mutableListOf<ParserRule>()
+            var totalUnpacked = 0L
             ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
+                val buf = ByteArray(8192)
                 while (true) {
                     val entry = zis.nextEntry ?: break
                     val baseName = entry.name.substringAfterLast('/').lowercase()
                     if (!entry.isDirectory && baseName.endsWith(".json") && baseName !in IGNORED_ZIP_JSON) {
-                        val content = zis.readBytes().toString(Charsets.UTF_8)
+                        val baos = java.io.ByteArrayOutputStream()
+                        while (true) {
+                            val n = zis.read(buf)
+                            if (n <= 0) break
+                            totalUnpacked += n
+                            if (totalUnpacked > MAX_RULE_IMPORT_BYTES) {
+                                throw IllegalStateException("Распакованный ZIP превышает лимит ${MAX_RULE_IMPORT_BYTES / (1024 * 1024)} МБ")
+                            }
+                            baos.write(buf, 0, n)
+                        }
+                        val content = baos.toByteArray().toString(Charsets.UTF_8)
                         rules.addAll(parseRulesJson(content))
                     }
                     zis.closeEntry()
@@ -421,7 +436,7 @@ object RulePackManager {
 
     fun importRulesIntoDb(rules: List<ParserRule>, db: AppDatabase): RuleImportSummary {
         val current = db.getAllRecords().toMutableList()
-        val toUpsert = mutableListOf<AppRecord>()
+        val toUpsert = LinkedHashMap<String, AppRecord>()
         var updated = 0
         var created = 0
         var skipped = 0
@@ -458,20 +473,25 @@ object RulePackManager {
                     needsManualReview = false,
                     manualReason = ""
                 )
-                toUpsert.add(merged)
+                toUpsert[merged.id] = merged
                 val idx = current.indexOfFirst { it.id == match.id }
                 if (idx >= 0) current[idx] = merged
                 updated++
                 names.add(merged.displayName)
             } else if (rule.displayName.isNotBlank() || rule.packageOrModuleId.isNotBlank() || rule.sourceUrl.isNotBlank()) {
-                val newId = rule.targetRecordId.ifBlank {
+                val baseId = rule.targetRecordId.ifBlank {
                     val slug = (rule.packageOrModuleId.ifBlank { rule.displayName })
                         .lowercase()
                         .replace(Regex("[^a-z0-9]+"), "_")
                         .trim('_')
                         .take(32)
-                        .ifBlank { System.currentTimeMillis().toString() }
+                        .ifBlank { java.util.UUID.randomUUID().toString().take(8) }
                     "rule:$slug"
+                }
+                var newId = baseId
+                var suffix = 2
+                while (current.any { it.id == newId }) {
+                    newId = "${baseId}_${suffix++}"
                 }
                 val createdRec = AppRecord(
                     id = newId,
@@ -490,7 +510,7 @@ object RulePackManager {
                     note = rule.note,
                     customRule = rule
                 )
-                toUpsert.add(createdRec)
+                toUpsert[createdRec.id] = createdRec
                 current.add(createdRec)
                 created++
                 names.add(createdRec.displayName)
@@ -499,7 +519,7 @@ object RulePackManager {
             }
         }
 
-        if (toUpsert.isNotEmpty()) db.upsertAll(toUpsert.distinctBy { it.id })
+        if (toUpsert.isNotEmpty()) db.upsertAll(toUpsert.values.toList())
         return RuleImportSummary(updated, created, skipped, names)
     }
 
