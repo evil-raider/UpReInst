@@ -836,5 +836,13 @@ class UpReInstUnitTest {
             lastReleaseEpochMs = 1_800_000_000_000L
         )
         assertEquals(ru.evilraider.upreinst.data.EntryStatus.MANUAL_REVIEW, dual.resolveStatus(1_800_000_000_000L, 30))
+        // 6. RuStore catalog HTML parser anchors appId to packageName (ignores banner appId=537791)
+        val multiAppHtml = """
+            {"banner":{"appId":537791,"packageName":"ru.vk.store"}}
+            {"page":{"appId":987654,"packageName":"ru.sberbankmobile","versionName":"17.16.0"}}
+        """.trimIndent()
+        val sberInfo = SourceClients.parseRuStoreCatalogHtml(multiAppHtml, "ru.sberbankmobile")
+        assertEquals(987654L, sberInfo?.appId)
+        assertEquals("17.16.0", sberInfo?.versionName)
     }
 }

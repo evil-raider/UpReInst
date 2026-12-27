@@ -402,27 +402,78 @@ object SourceClients {
             ?: nonUnsigned.first()
     }
 
+    private const val RUSTORE_VER_CODE = "1118004"
+
+    private fun isRetryableRuStoreError(err: Throwable?): Boolean {
+        if (err == null) return false
+        if (isRetryableNetworkError(err)) return true
+        val msg = err.message.orEmpty()
+        return msg.contains("HTTP 429") ||
+            msg.contains("HTTP 500") ||
+            msg.contains("HTTP 502") ||
+            msg.contains("HTTP 503") ||
+            msg.contains("HTTP 504")
+    }
+
+    private fun <T> withTransientRetries(
+        tag: String,
+        maxAttempts: Int = 3,
+        delaysMs: LongArray = longArrayOf(800L, 2000L),
+        block: () -> T
+    ): T {
+        var lastErr: Throwable? = null
+        for (attempt in 1..maxAttempts) {
+            try {
+                return block()
+            } catch (e: Throwable) {
+                lastErr = e
+                if (attempt < maxAttempts && isRetryableRuStoreError(e)) {
+                    val waitMs = delaysMs.getOrElse(attempt - 1) { delaysMs.last() }
+                    AppLog.debug(tag, "Attempt $attempt/$maxAttempts failed (${e.message}), retrying in ${waitMs}ms")
+                    runCatching { Thread.sleep(waitMs) }
+                } else {
+                    throw e
+                }
+            }
+        }
+        throw (lastErr ?: IllegalStateException("Неизвестная ошибка"))
+    }
+
     fun fetchRuStoreInfo(packageName: String): Result<RuStoreAppInfo> = runCatching {
         require(packageName.isNotBlank()) { "Пустой packageName" }
         val apiRes = runCatching {
-            val apiUrl = "https://backapi.rustore.ru/applicationData/overallInfo/$packageName"
-            val jsonText = executeGet(apiUrl).getOrThrow()
-            parseRuStoreOverallInfo(jsonText).getOrThrow()
+            withTransientRetries("RuStore") {
+                val apiUrl = "https://backapi.rustore.ru/applicationData/overallInfo/$packageName"
+                val jsonText = executeGet(apiUrl).getOrThrow()
+                parseRuStoreOverallInfo(jsonText).getOrThrow()
+            }
         }
         if (apiRes.isSuccess) return@runCatching apiRes.getOrThrow()
 
         // Fallback to public HTML page version + appId scrape when backapi is unavailable
         val webUrl = "https://www.rustore.ru/catalog/app/$packageName"
-        val html = executeGet(webUrl).getOrThrow()
-        parseRuStoreCatalogHtml(html)
+        val html = withTransientRetries("RuStore") { executeGet(webUrl).getOrThrow() }
+        parseRuStoreCatalogHtml(html, packageName)
             ?: throw (apiRes.exceptionOrNull() ?: IllegalStateException("RuStore не вернул versionName"))
     }
 
-    fun parseRuStoreCatalogHtml(html: String): RuStoreAppInfo? {
+    fun parseRuStoreCatalogHtml(html: String, packageName: String = ""): RuStoreAppInfo? {
         val ver = RUSTORE_VER_REGEX.find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
         if (ver.isBlank()) return null
-        val appId = Regex("""\\?"appId\\?"\s*:\s*(\d+)""")
-            .find(html)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+        val appIdRegex = Regex("""\\?"appId\\?"\s*:\s*(\d+)""")
+        val appId = if (packageName.isNotBlank()) {
+            val pkgIdx = html.indexOf(packageName, ignoreCase = true)
+            if (pkgIdx >= 0) {
+                val start = (pkgIdx - 600).coerceAtLeast(0)
+                val end = (pkgIdx + 600).coerceAtMost(html.length)
+                val localPkgIdx = pkgIdx - start
+                appIdRegex.findAll(html.substring(start, end))
+                    .minByOrNull { kotlin.math.abs(it.range.first - localPkgIdx) }
+                    ?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+            } else 0L
+        } else {
+            appIdRegex.find(html)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+        }
         return RuStoreAppInfo(appId = appId, versionName = ver)
     }
 
@@ -449,24 +500,57 @@ object SourceClients {
     fun fetchRuStoreDownloadUrl(appId: Long): Result<String> = runCatching {
         require(appId > 0L) { "RuStore: не найден appId" }
         val sdkInt = runCatching { Build.VERSION.SDK_INT }.getOrDefault(34)
-        val payload = JSONObject().apply {
+        val abis = runCatching { Build.SUPPORTED_ABIS.toList() }
+            .getOrDefault(listOf("arm64-v8a", "armeabi-v7a"))
+            .ifEmpty { listOf("arm64-v8a") }
+        val v2Payload = JSONObject().apply {
             put("appId", appId)
-            put("firstInstall", false)
+            put("firstInstall", true)
             put("sdkVersion", sdkInt)
+            put("screenDensity", 480)
+            put("withoutSplits", false)
+            put("supportedAbis", JSONArray(abis))
         }.toString()
-        val dlUrl = "https://backapi.rustore.ru/applicationData/v2/download-link"
+        val v2Res = runCatching {
+            withTransientRetries("RuStore") {
+                requestRuStoreDownloadLink(
+                    url = "https://backapi.rustore.ru/applicationData/v2/download-link",
+                    payload = v2Payload,
+                    appId = appId
+                )
+            }
+        }
+        if (v2Res.isSuccess) return@runCatching v2Res.getOrThrow()
+
+        // Fallback to v1 download-link (returns single plain APK without splits)
+        val v1Payload = JSONObject().apply {
+            put("appId", appId)
+            put("firstInstall", true)
+        }.toString()
+        withTransientRetries("RuStore") {
+            requestRuStoreDownloadLink(
+                url = "https://backapi.rustore.ru/applicationData/download-link",
+                payload = v1Payload,
+                appId = appId
+            )
+        }
+    }
+
+    private fun requestRuStoreDownloadLink(url: String, payload: String, appId: Long): String {
         val req = Request.Builder()
-            .url(dlUrl)
+            .url(url)
             .header("User-Agent", UA)
+            .header("ruStoreVerCode", RUSTORE_VER_CODE)
             .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
-        executeWithRouting(dlUrl, forCheck = true) { client, viaProxy ->
+        return executeWithRouting(url, forCheck = true) { client, viaProxy ->
             client.newCall(req).execute().use { resp ->
+                val bodyStr = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    AppLog.debug("RuStore", "download-link appId=$appId HTTP ${resp.code} proxy=$viaProxy")
+                    val snippet = bodyStr.replace(WS_REGEX, " ").take(160)
+                    AppLog.debug("RuStore", "download-link appId=$appId HTTP ${resp.code} proxy=$viaProxy body=$snippet")
                     throw IllegalStateException("RuStore download-link HTTP ${resp.code}")
                 }
-                val bodyStr = resp.body?.string().orEmpty()
                 val body = JSONObject(bodyStr).optJSONObject("body")
                     ?: throw IllegalStateException("RuStore download-link: пустой body")
                 val urls = body.optJSONArray("downloadUrls")
@@ -970,6 +1054,9 @@ object SourceClients {
         }
         if (cookie.isNotBlank() && urlHostMatches(url, "4pda.to")) {
             reqBuilder.header("Cookie", cookie)
+        }
+        if (urlHostMatches(url, "backapi.rustore.ru")) {
+            reqBuilder.header("ruStoreVerCode", RUSTORE_VER_CODE)
         }
         executeWithRouting(url, forCheck = true) { client, viaProxy ->
             client.newCall(reqBuilder.build()).execute().use { resp ->
