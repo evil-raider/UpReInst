@@ -89,24 +89,25 @@ class UpdateEngine(
                             record.installedVersion.isBlank() ||
                             VersionComparator.isNewer(rel.tag, record.installedVersion)
                         val filterMissing = record.orderedSearchPatterns().isNotEmpty() && rel.assetUrl.isBlank()
+                        val autoAssetMissing = isNewer && rel.assetUrl.isBlank() && record.updatePolicy == UpdatePolicy.AUTO
+                        val autoReady = isNewer && rel.assetUrl.isNotBlank() && record.updatePolicy == UpdatePolicy.AUTO
                         updated = updated.copy(
                             latestVersion = rel.tag,
                             latestForkVersion = if (record.isLlm) rel.tag else updated.latestForkVersion,
                             lastReleaseEpochMs = if (relEpoch > 0L) relEpoch else updated.lastReleaseEpochMs,
                             latestAssetUrl = rel.assetUrl,
-                            hasAutoUpdateReady = isNewer && rel.assetUrl.isNotBlank() &&
-                                record.updatePolicy == UpdatePolicy.AUTO,
+                            hasAutoUpdateReady = autoReady,
                             needsManualReview = when {
                                 filterMissing -> true
+                                autoAssetMissing -> true
                                 isNewer && record.updatePolicy == UpdatePolicy.MANUAL -> true
-                                !isNewer && record.lastError.isBlank() && !record.upstreamUpdateAvailable -> false
-                                else -> updated.needsManualReview
+                                else -> false
                             },
                             manualReason = when {
                                 filterMissing -> "GitHub ${rel.tag}: файл не совпал с фильтром (${record.orderedSearchPatterns().joinToString(" / ")})"
+                                autoAssetMissing -> "GitHub ${rel.tag}: не найден подходящий файл"
                                 isNewer && record.updatePolicy == UpdatePolicy.MANUAL -> "GitHub: ${rel.tag}"
-                                !isNewer -> ""
-                                else -> updated.manualReason
+                                else -> ""
                             },
                             lastError = ""
                         )
@@ -139,7 +140,7 @@ class UpdateEngine(
                             latestAssetUrl = rel.assetUrl,
                             hasAutoUpdateReady = isNewer && rel.assetUrl.isNotBlank() &&
                                 record.updatePolicy == UpdatePolicy.AUTO,
-                            needsManualReview = if (isNewer && record.updatePolicy == UpdatePolicy.MANUAL) true else false,
+                            needsManualReview = isNewer && record.updatePolicy == UpdatePolicy.MANUAL,
                             manualReason = if (isNewer && record.updatePolicy == UpdatePolicy.MANUAL) "KernelSU: ${rel.tag}" else "",
                             lastError = ""
                         )
@@ -161,32 +162,31 @@ class UpdateEngine(
                         val isNewer = record.installState != InstallState.INSTALLED ||
                             record.installedVersion.isBlank() ||
                             VersionComparator.isNewer(ver, record.installedVersion)
-                        var dlUrl = ""
-                        if (isNewer && info.appId > 0L && record.updatePolicy == UpdatePolicy.AUTO) {
+                        var dlUrl = info.directApkUrl
+                        if (dlUrl.isBlank() && isNewer && info.appId > 0L && record.updatePolicy == UpdatePolicy.AUTO) {
                             SourceClients.fetchRuStoreDownloadUrl(info.appId)
                                 .onSuccess { dlUrl = it }
                                 .onFailure { AppLog.log("RuStore", "dl link $pkg: ${it.message}") }
                         }
+                        val canAutoInstall = dlUrl.isNotBlank() || info.appId > 0L
                         updated = updated.copy(
                             latestVersion = ver,
                             latestAssetUrl = dlUrl.ifBlank { if (!isNewer) "" else updated.latestAssetUrl },
                             lastReleaseEpochMs = if (info.updatedAtEpochMs > 0L) info.updatedAtEpochMs else updated.lastReleaseEpochMs,
-                            hasAutoUpdateReady = isNewer && record.updatePolicy == UpdatePolicy.AUTO &&
-                                (dlUrl.isNotBlank() || info.appId > 0L),
+                            hasAutoUpdateReady = isNewer && record.updatePolicy == UpdatePolicy.AUTO && canAutoInstall,
                             needsManualReview = when {
-                                isNewer && record.updatePolicy == UpdatePolicy.MANUAL -> true
-                                isNewer && record.updatePolicy == UpdatePolicy.AUTO && (dlUrl.isNotBlank() || info.appId > 0L) -> false
                                 !isNewer || record.updatePolicy == UpdatePolicy.STORE_AUTO -> false
-                                else -> updated.needsManualReview
+                                record.updatePolicy == UpdatePolicy.MANUAL -> true
+                                record.updatePolicy == UpdatePolicy.AUTO && !canAutoInstall -> true
+                                else -> false
                             },
                             manualReason = when {
-                                isNewer && record.updatePolicy == UpdatePolicy.MANUAL ->
-                                    "RuStore: $ver (уст. ${record.installedVersion})"
-                                isNewer && record.updatePolicy == UpdatePolicy.AUTO && dlUrl.isBlank() && info.appId <= 0L ->
-                                    "RuStore: $ver (ссылка получится при установке)"
-                                isNewer && record.updatePolicy == UpdatePolicy.AUTO && (dlUrl.isNotBlank() || info.appId > 0L) -> ""
                                 !isNewer || record.updatePolicy == UpdatePolicy.STORE_AUTO -> ""
-                                else -> updated.manualReason
+                                record.updatePolicy == UpdatePolicy.MANUAL ->
+                                    "RuStore: $ver (уст. ${record.installedVersion})"
+                                record.updatePolicy == UpdatePolicy.AUTO && !canAutoInstall ->
+                                    "RuStore: $ver (нет прямой ссылки — обнови в RuStore)"
+                                else -> ""
                             },
                             lastError = ""
                         )
@@ -211,17 +211,19 @@ class UpdateEngine(
                     )
                 val isAutoReady = !res.requiresManual && isNewer && !res.downloadUrl.isNullOrBlank() &&
                     record.updatePolicy == UpdatePolicy.AUTO
+                val needsManual = when {
+                    isAutoReady -> false
+                    foundVer.isBlank() -> res.requiresManual
+                    !isNewer -> false
+                    else -> res.requiresManual || record.updatePolicy == UpdatePolicy.MANUAL || res.downloadUrl.isNullOrBlank()
+                }
                 updated = updated.copy(
                     latestVersion = foundVer.ifBlank { updated.latestVersion },
                     latestAssetUrl = res.downloadUrl.orEmpty(),
                     latestPostUrl = res.postUrl.orEmpty().ifBlank { updated.latestPostUrl },
                     hasAutoUpdateReady = isAutoReady,
-                    needsManualReview = if (isAutoReady) false else (res.requiresManual || (isNewer && record.updatePolicy == UpdatePolicy.MANUAL)),
-                    manualReason = when {
-                        isAutoReady -> ""
-                        res.requiresManual || isNewer -> res.message
-                        else -> ""
-                    },
+                    needsManualReview = needsManual,
+                    manualReason = if (needsManual) res.message else "",
                     lastError = ""
                 )
             }
@@ -236,6 +238,8 @@ class UpdateEngine(
                             lastReleaseEpochMs = if (info.lastModifiedEpochMs > 0L) info.lastModifiedEpochMs else updated.lastReleaseEpochMs,
                             latestAssetUrl = url,
                             hasAutoUpdateReady = changed && record.updatePolicy == UpdatePolicy.AUTO,
+                            needsManualReview = changed && record.updatePolicy == UpdatePolicy.MANUAL,
+                            manualReason = if (changed && record.updatePolicy == UpdatePolicy.MANUAL) "Direct APK обновлён" else "",
                             lastError = ""
                         )
                     }.onFailure { err ->
@@ -255,12 +259,14 @@ class UpdateEngine(
                         latestVersion = match.version.ifBlank { updated.latestVersion },
                         latestPostUrl = match.postUrl,
                         needsManualReview = isNewer,
-                        manualReason = if (isNewer) tgRes.message else ""
+                        manualReason = if (isNewer) tgRes.message else "",
+                        lastError = ""
                     )
                 } else {
                     updated = updated.copy(
                         needsManualReview = true,
-                        manualReason = tgRes.message
+                        manualReason = tgRes.message,
+                        lastError = ""
                     )
                 }
             }
@@ -295,6 +301,12 @@ class UpdateEngine(
                         .onFailure { err ->
                             updated = updated.copy(lastError = "Правило: ${err.message}")
                         }
+                } else if (url.isNotBlank()) {
+                    updated = updated.copy(
+                        needsManualReview = false,
+                        manualReason = "",
+                        lastError = ""
+                    )
                 }
             }
 
@@ -303,6 +315,12 @@ class UpdateEngine(
                     updated = updated.copy(
                         needsManualReview = true,
                         manualReason = "Неизвестный источник — укажи ссылку"
+                    )
+                } else {
+                    updated = updated.copy(
+                        needsManualReview = false,
+                        manualReason = "",
+                        lastError = ""
                     )
                 }
             }
@@ -330,13 +348,20 @@ class UpdateEngine(
                             val upNewer = playInfo.updatedAtEpochMs > 0L &&
                                 baseEpoch > 0L &&
                                 playInfo.updatedAtEpochMs > baseEpoch + 86_400_000L
+                            val clearStale = !upNewer && updated.manualReason.startsWith("Апстрим")
                             updated = updated.copy(
                                 latestUpstreamVersion = playInfo.updatedLabel.ifBlank { updated.latestUpstreamVersion },
                                 upstreamUpdateAvailable = upNewer,
-                                needsManualReview = if (upNewer) true else updated.needsManualReview,
-                                manualReason = if (upNewer) {
-                                    "Апстрим Play обновлён: ${playInfo.updatedLabel}"
-                                } else updated.manualReason
+                                needsManualReview = when {
+                                    upNewer -> true
+                                    clearStale -> false
+                                    else -> updated.needsManualReview
+                                },
+                                manualReason = when {
+                                    upNewer -> "Апстрим Play обновлён: ${playInfo.updatedLabel}"
+                                    clearStale -> ""
+                                    else -> updated.manualReason
+                                }
                             )
                         }.onFailure { AppLog.log("UpstreamPlay", "$pkg: ${it.message}") }
                     }
@@ -357,13 +382,20 @@ class UpdateEngine(
                             upstreamPublishedAt = upRel.publishedAt,
                             forkPublishedAt = forkDateIso
                         )
+                        val clearStale = !upNewer && updated.manualReason.startsWith("Апстрим")
                         updated = updated.copy(
                             latestUpstreamVersion = upRel.tag,
                             upstreamUpdateAvailable = upNewer,
-                            needsManualReview = if (upNewer) true else updated.needsManualReview,
-                            manualReason = if (upNewer) {
-                                "Апстрим ${upRel.tag} > форк ${baseline.ifBlank { "?" }}"
-                            } else updated.manualReason
+                            needsManualReview = when {
+                                upNewer -> true
+                                clearStale -> false
+                                else -> updated.needsManualReview
+                            },
+                            manualReason = when {
+                                upNewer -> "Апстрим ${upRel.tag} > форк ${baseline.ifBlank { "?" }}"
+                                clearStale -> ""
+                                else -> updated.manualReason
+                            }
                         )
                     }.onFailure {
                         AppLog.log("Upstream", "$upGhSlug: ${it.message}")
@@ -378,16 +410,34 @@ class UpdateEngine(
                         val label = if (head.lastModifiedEpochMs > 0L) {
                             java.time.Instant.ofEpochMilli(head.lastModifiedEpochMs).toString().take(10)
                         } else ""
+                        val clearStale = !upNewer && updated.manualReason.startsWith("Апстрим")
                         updated = updated.copy(
                             latestUpstreamVersion = label.ifBlank { updated.latestUpstreamVersion },
                             upstreamUpdateAvailable = upNewer,
-                            needsManualReview = if (upNewer) true else updated.needsManualReview,
-                            manualReason = if (upNewer) "Апстрим файл обновлён: $label" else updated.manualReason
+                            needsManualReview = when {
+                                upNewer -> true
+                                clearStale -> false
+                                else -> updated.needsManualReview
+                            },
+                            manualReason = when {
+                                upNewer -> "Апстрим файл обновлён: $label"
+                                clearStale -> ""
+                                else -> updated.manualReason
+                            }
                         )
                     }.onFailure { AppLog.log("UpstreamUrl", "$rawUpstream: ${it.message}") }
                 }
             }
         }
+
+        val resolvedStatus = updated.resolveStatus(now, settings.llmStaleDays)
+        AppLog.debug(
+            "Check",
+            "${updated.displayName} [${updated.sourceType.shortCode}/${updated.updatePolicy.name}]: " +
+                "status=${resolvedStatus.name} inst='${updated.installedVersion}' latest='${updated.latestVersion}' " +
+                "auto=${updated.hasAutoUpdateReady} manual=${updated.needsManualReview} " +
+                "reason='${updated.manualReason}' err='${updated.lastError}'"
+        )
 
         if (persist) db.upsert(updated)
         return updated
@@ -398,6 +448,13 @@ class UpdateEngine(
         val checkable = all.filter { needsNetworkCheck(it) }
         val skipped = all.filterNot { needsNetworkCheck(it) }
         val updatedResults = checkBatch(checkable, onProgress)
+        val autoCnt = updatedResults.count { it.hasAutoUpdateReady }
+        val manualCnt = updatedResults.count { it.needsManualReview && it.lastError.isBlank() }
+        val errCnt = updatedResults.count { it.lastError.isNotBlank() }
+        AppLog.log(
+            "CheckAll",
+            "checked=${checkable.size} skipped=${skipped.size} auto=$autoCnt manual=$manualCnt err=$errCnt"
+        )
         return updatedResults + skipped
     }
 
@@ -618,7 +675,9 @@ class UpdateEngine(
             }
             val rsRes = runCatching {
                 val info = SourceClients.fetchRuStoreInfo(pkg).getOrThrow()
-                val dl = SourceClients.fetchRuStoreDownloadUrl(info.appId).getOrThrow()
+                val dl = info.directApkUrl.ifBlank {
+                    SourceClients.fetchRuStoreDownloadUrl(info.appId).getOrThrow()
+                }
                 info to dl
             }
             if (rsRes.isFailure) {

@@ -46,7 +46,8 @@ data class RuStoreAppInfo(
     val versionName: String,
     val versionCode: Long = 0L,
     val updatedAtEpochMs: Long = 0L,
-    val appName: String = ""
+    val appName: String = "",
+    val directApkUrl: String = ""
 )
 
 data class GooglePlayProbeInfo(
@@ -387,6 +388,11 @@ object SourceClients {
 
     fun fetchRuStoreInfo(packageName: String): Result<RuStoreAppInfo> = runCatching {
         require(packageName.isNotBlank()) { "Пустой packageName" }
+        if (packageName.equals("ru.vk.store", ignoreCase = true)) {
+            val html = executeGet("https://www.rustore.ru/instruction").getOrThrow()
+            return@runCatching parseRuStoreSelfInstructionHtml(html)
+                ?: throw IllegalStateException("RuStore: не найдена ссылка на APK на rustore.ru/instruction")
+        }
         val apiRes = runCatching {
             val apiUrl = "https://backapi.rustore.ru/applicationData/overallInfo/$packageName"
             val jsonText = executeGet(apiUrl).getOrThrow()
@@ -403,6 +409,33 @@ object SourceClients {
             throw (apiRes.exceptionOrNull() ?: IllegalStateException("RuStore не вернул versionName"))
         }
         RuStoreAppInfo(appId = 0L, versionName = ver)
+    }
+
+    fun parseRuStoreSelfInstructionHtml(html: String): RuStoreAppInfo? {
+        val mobileMatch = Regex(
+            """(https://static\.rustore\.ru/[^"'\s\\<>]+RuStore-mobile-([0-9]+(?:\.[0-9]+)+)\.apk)""",
+            RegexOption.IGNORE_CASE
+        ).find(html)
+        if (mobileMatch != null) {
+            return RuStoreAppInfo(
+                appId = 0L,
+                versionName = mobileMatch.groupValues[2].trim(),
+                appName = "RuStore",
+                directApkUrl = mobileMatch.groupValues[1].trim()
+            )
+        }
+        val anyMatch = Regex(
+            """(https://static\.rustore\.ru/[^"'\s\\<>]*RuStore[^"'\s\\<>]*?([0-9]+(?:\.[0-9]+)+)\.apk)""",
+            RegexOption.IGNORE_CASE
+        ).findAll(html).firstOrNull { !it.groupValues[1].contains("TV", ignoreCase = true) }
+        return anyMatch?.let {
+            RuStoreAppInfo(
+                appId = 0L,
+                versionName = it.groupValues[2].trim(),
+                appName = "RuStore",
+                directApkUrl = it.groupValues[1].trim()
+            )
+        }
     }
 
     fun parseRuStoreOverallInfo(jsonText: String): Result<RuStoreAppInfo> = runCatching {
@@ -971,6 +1004,10 @@ object SourceClients {
                 AppLog.debug("HTTP", "GET ${resp.code} ${bytes.size}B proxy=$viaProxy url=$url")
                 String(bytes, charset)
             }
+        }
+    }.onFailure { err ->
+        if (err !is IllegalStateException || !err.message.orEmpty().startsWith("HTTP ")) {
+            AppLog.warn("HTTP", "GET FAIL ${err.javaClass.simpleName}: ${err.message} url=$url")
         }
     }
 }

@@ -172,6 +172,7 @@ class SettingsFragment : Fragment() {
             }
         }
         b.btnDriveGuide.setOnClickListener { showDriveGuideDialog() }
+        b.btnGithubTokenGuide.setOnClickListener { showGithubTokenGuideDialog() }
         b.btnSaveSettings.setOnClickListener { saveSettings(app, silent = false) }
     }
 
@@ -437,6 +438,30 @@ class SettingsFragment : Fragment() {
             .setTitle("Настройка Google Диска")
             .setMessage(guide)
             .setPositiveButton("Понятно", null)
+            .show()
+    }
+
+    private fun showGithubTokenGuideDialog() {
+        val guide = """
+            Токен нужен только чтобы повысить лимит запросов к GitHub API с 60 до 5000 в час (без токена при частых проверках появляется ошибка HTTP 403).
+
+            Как получить (30 секунд):
+            1. Нажми «Открыть GitHub» ниже и войди в свой аккаунт GitHub.
+            2. Откроется создание Classic Token (или в GitHub: Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic)).
+            3. В Note укажи «UpReInst», срок действия — «No expiration» (или любой удобный).
+            4. Галочки в разделе Select scopes НЕ СТАВЬ — для чтения публичных релизов права не нужны!
+            5. Нажми «Generate token», скопируй строку вида ghp_... (или github_pat_... для Fine-grained), вставь в поле и нажми «Сохранить».
+        """.trimIndent()
+        AlertDialog.Builder(requireContext())
+            .setTitle("Как получить токен GitHub")
+            .setMessage(guide)
+            .setPositiveButton("Открыть GitHub") { _, _ ->
+                LinkLauncher.openUrl(
+                    requireContext(),
+                    "https://github.com/settings/tokens/new?description=UpReInst"
+                )
+            }
+            .setNegativeButton("Закрыть", null)
             .show()
     }
 

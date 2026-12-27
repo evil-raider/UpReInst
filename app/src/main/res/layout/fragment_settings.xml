@@ -802,20 +802,41 @@
             android:textSize="9.5sp" />
 
         <!-- Optional GitHub token -->
-        <TextView
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
-            android:text="GitHub API (необязательно)"
-            android:textSize="13sp"
-            android:textStyle="bold" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="GitHub API (необязательно)"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnGithubTokenGuide"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="Инструкция"
+                android:textSize="11.5sp" />
+        </LinearLayout>
 
         <com.google.android.material.textfield.TextInputLayout
             style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:hint="Токен для повышения лимита API (ghp_...)"
+            android:hint="Токен для повышения лимита API (ghp_... / github_pat_...)"
             app:boxCornerRadiusTopStart="4dp"
             app:boxCornerRadiusTopEnd="4dp"
             app:boxCornerRadiusBottomStart="4dp"
@@ -828,6 +849,15 @@
                 android:inputType="textPassword"
                 android:textSize="12.5sp" />
         </com.google.android.material.textfield.TextInputLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:alpha="0.62"
+            android:paddingHorizontal="2dp"
+            android:text="Без токена лимит GitHub — 60 запросов/час (при частых проверках будет HTTP 403). С токеном — 5000/час, права (scopes) не нужны."
+            android:textSize="9.5sp" />
 
         <!-- Detailed logging -->
         <TextView

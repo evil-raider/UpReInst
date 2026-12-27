@@ -539,6 +539,14 @@ class UpReInstUnitTest {
         assertEquals("MirPay", rsInfo.appName)
         assertTrue(rsInfo.updatedAtEpochMs > 0L)
 
+        // RuStore self-update (ru.vk.store) parser from rustore.ru/instruction
+        val rsSelfHtml = """
+            {"tv":"https://static.rustore.ru/release/RuStoreTV.apk","mobile":"https://static.rustore.ru/rustore-releases/stable/RuStore-mobile-1.118.0.4.apk"}
+        """.trimIndent()
+        val rsSelf = SourceClients.parseRuStoreSelfInstructionHtml(rsSelfHtml)
+        assertEquals("1.118.0.4", rsSelf?.versionName)
+        assertEquals("https://static.rustore.ru/rustore-releases/stable/RuStore-mobile-1.118.0.4.apk", rsSelf?.directApkUrl)
+
         // Google Play probe HTML parser
         val gpHtml = """<html><head><title>TickTick: To Do List - Apps on Google Play</title></head><body><div>Updated on</div><div>Dec 18, 2026</div></body></html>"""
         val gpInfo = SourceClients.parseGooglePlayProbeHtml("com.ticktick.task", gpHtml)

@@ -100,17 +100,21 @@ class AppsAdapter(
                     b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.status_warn_text))
                     b.appNote.alpha = 0.95f
                 }
+                rec.manualReason.isNotBlank() && !rec.deferredUntilManualCycle && !rec.isExcluded -> {
+                    b.appNote.visibility = View.VISIBLE
+                    b.appNote.text = if (rec.note.isNotBlank()) {
+                        "${rec.manualReason} • ${rec.note}"
+                    } else {
+                        rec.manualReason
+                    }
+                    b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.status_warn_text))
+                    b.appNote.alpha = 0.92f
+                }
                 rec.note.isNotBlank() -> {
                     b.appNote.visibility = View.VISIBLE
                     b.appNote.text = rec.note
                     b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.pill_neutral_text))
                     b.appNote.alpha = 0.85f
-                }
-                rec.manualReason.isNotBlank() && !rec.deferredUntilManualCycle && !rec.isExcluded -> {
-                    b.appNote.visibility = View.VISIBLE
-                    b.appNote.text = rec.manualReason
-                    b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.status_warn_text))
-                    b.appNote.alpha = 0.9f
                 }
                 else -> {
                     b.appNote.visibility = View.GONE
