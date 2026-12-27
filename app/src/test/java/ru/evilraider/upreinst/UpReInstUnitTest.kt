@@ -687,5 +687,64 @@ class UpReInstUnitTest {
             .getOrThrow()
         assertEquals(24, parsed.size)
         assertTrue(parsed.any { it.packageOrModuleId == "com.opera.browser" && it.scanLastPages == 7 })
+        assertTrue(parsed.all { it.backupSourceUrl.isBlank() })
+        assertTrue(parsed.all { it.updatePolicy != null })
+
+        val adguardRule = parsed.first { it.packageOrModuleId == "com.adguard.android" }
+        assertEquals(SourceType.CUSTOM_URL, adguardRule.sourceType)
+        assertEquals(UpdatePolicy.AUTO, adguardRule.updatePolicy)
+        assertEquals("https://adguard.com/ru/welcome.html", adguardRule.sourceUrl)
+        val agRes = ru.evilraider.upreinst.data.RuleEngine.applyHtmlRule(
+            """<div>AdGuard для Android, версия 4.16, пробный период 14 дней</div>""",
+            adguardRule.sourceUrl,
+            adguardRule
+        )
+        assertEquals(null, agRes.error)
+        assertEquals("4.16", agRes.version)
+
+        val skvalexRule = parsed.first { it.packageOrModuleId == "org.skvalex.cr" }
+        assertEquals(SourceType.CUSTOM_URL, skvalexRule.sourceType)
+        assertEquals(UpdatePolicy.AUTO, skvalexRule.updatePolicy)
+        assertEquals("https://callrecorder.skvalex.com/get?hl=ru", skvalexRule.sourceUrl)
+        val skRes = ru.evilraider.upreinst.data.RuleEngine.applyHtmlRule(
+            """<p style="white-space:pre-wrap;">версия <b>3.8.2</b>:</p>""",
+            skvalexRule.sourceUrl,
+            skvalexRule
+        )
+        assertEquals(null, skRes.error)
+        assertEquals("3.8.2", skRes.version)
+
+        val mihomoRule = parsed.first { it.targetRecordId == "mod:mihomo_proxy" }
+        assertEquals(SourceType.CUSTOM_URL, mihomoRule.sourceType)
+        assertEquals(UpdatePolicy.MANUAL, mihomoRule.updatePolicy)
+        assertEquals(ru.evilraider.upreinst.data.EntryType.KERNELSU_MODULE, mihomoRule.entryType)
+        assertEquals("https://github.com/evil-raider/AdGuardSplitProxy/tree/main/ksu-module", mihomoRule.sourceUrl)
+        val mhRes = ru.evilraider.upreinst.data.RuleEngine.applyHtmlRule(
+            """<a href="/evil-raider/AdGuardSplitProxy/blob/main/ksu-module/mihomo-proxy-ksu-v1.0.7.zip">mihomo-proxy-ksu-v1.0.7.zip</a>""",
+            mihomoRule.sourceUrl,
+            mihomoRule
+        )
+        assertEquals(null, mhRes.error)
+        assertEquals("1.0.7", mhRes.version)
+
+        val touchpalRule = parsed.first { it.targetRecordId == "seed:touchpal_mod" }
+        assertEquals(SourceType.FOUR_PDA, touchpalRule.sourceType)
+        assertEquals(UpdatePolicy.MANUAL, touchpalRule.updatePolicy)
+        assertEquals(
+            "https://4pda.to/forum/index.php?showtopic=256287&st=23760#entry139436147",
+            touchpalRule.sourceUrl
+        )
+
+        val iconifyRule = parsed.first { it.targetRecordId == "mod:Iconify" }
+        assertEquals("Iconify", iconifyRule.packageOrModuleId)
+        assertEquals(ru.evilraider.upreinst.data.EntryType.APP, iconifyRule.entryType)
+        assertEquals(SourceType.GITHUB, iconifyRule.sourceType)
+        assertEquals(UpdatePolicy.AUTO, iconifyRule.updatePolicy)
+        assertEquals("Mahmud0808/Iconify", iconifyRule.upstreamRepo)
+
+        val pingToolsRule = parsed.first { it.targetRecordId == "app:ua.com.streamsoft.pingtoolspro" }
+        assertEquals(SourceType.FOUR_PDA, pingToolsRule.sourceType)
+        assertEquals(UpdatePolicy.MANUAL, pingToolsRule.updatePolicy)
+        assertEquals("https://4pda.to/forum/index.php?showtopic=398433", pingToolsRule.sourceUrl)
     }
 }
