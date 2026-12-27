@@ -51,7 +51,44 @@ class UpdateEngine(
         var updated = record.copy(lastCheckedAtEpochMs = now)
         var forkPublishedAt = ""
 
-        when (record.sourceType) {
+        val activeHtmlRule = record.customRule?.takeIf {
+            it.enabled && it.hasHtmlSelectors() && record.sourceType != SourceType.FOUR_PDA
+        }
+        val activeRuleUrl = activeHtmlRule?.let {
+            it.checkUrl.ifBlank { it.sourceUrl }.ifBlank { record.effectiveOpenUrl() }
+        }.orEmpty()
+
+        if (activeHtmlRule != null && activeRuleUrl.isNotBlank()) {
+            SourceClients.checkHtmlWithCustomRule(activeRuleUrl, activeHtmlRule, settings.fourPdaCookie)
+                .onSuccess { res ->
+                    if (res.error != null) {
+                        updated = updated.copy(lastError = "Правило: ${res.error}")
+                    } else {
+                        val ver = res.version.orEmpty()
+                        val dl = res.downloadUrl.orEmpty()
+                        val isNewer = ver.isNotBlank() && (
+                            record.installState != InstallState.INSTALLED ||
+                                record.installedVersion.isBlank() ||
+                                VersionComparator.isNewer(ver, record.installedVersion)
+                            )
+                        val autoReady = isNewer && dl.isNotBlank() && record.updatePolicy == UpdatePolicy.AUTO
+                        updated = updated.copy(
+                            latestVersion = ver.ifBlank { updated.latestVersion },
+                            latestAssetUrl = dl.ifBlank { if (!isNewer) "" else updated.latestAssetUrl },
+                            latestPostUrl = res.postUrl.orEmpty().ifBlank { updated.latestPostUrl },
+                            hasAutoUpdateReady = autoReady,
+                            needsManualReview = isNewer && !autoReady && record.updatePolicy != UpdatePolicy.STORE_AUTO,
+                            manualReason = if (isNewer && !autoReady && record.updatePolicy != UpdatePolicy.STORE_AUTO) {
+                                "Правило: $ver (уст. ${record.installedVersion})"
+                            } else "",
+                            lastError = ""
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    updated = updated.copy(lastError = "Правило: ${err.message}")
+                }
+        } else when (record.sourceType) {
             SourceType.GITHUB -> {
                 val repo = record.forkRepo.ifBlank {
                     SourceClients.extractGitHubOwnerRepo(record.sourceUrl).orEmpty()
@@ -88,7 +125,7 @@ class UpdateEngine(
                         val isNewer = record.installState != InstallState.INSTALLED ||
                             record.installedVersion.isBlank() ||
                             VersionComparator.isNewer(rel.tag, record.installedVersion)
-                        val filterMissing = record.orderedSearchPatterns().isNotEmpty() && rel.assetUrl.isBlank()
+                        val filterMissing = isNewer && record.orderedSearchPatterns().isNotEmpty() && rel.assetUrl.isBlank()
                         val autoAssetMissing = isNewer && rel.assetUrl.isBlank() && record.updatePolicy == UpdatePolicy.AUTO
                         val autoReady = isNewer && rel.assetUrl.isNotBlank() && record.updatePolicy == UpdatePolicy.AUTO
                         updated = updated.copy(
@@ -162,8 +199,8 @@ class UpdateEngine(
                         val isNewer = record.installState != InstallState.INSTALLED ||
                             record.installedVersion.isBlank() ||
                             VersionComparator.isNewer(ver, record.installedVersion)
-                        var dlUrl = info.directApkUrl
-                        if (dlUrl.isBlank() && isNewer && info.appId > 0L && record.updatePolicy == UpdatePolicy.AUTO) {
+                        var dlUrl = ""
+                        if (isNewer && info.appId > 0L && record.updatePolicy == UpdatePolicy.AUTO) {
                             SourceClients.fetchRuStoreDownloadUrl(info.appId)
                                 .onSuccess { dlUrl = it }
                                 .onFailure { AppLog.log("RuStore", "dl link $pkg: ${it.message}") }
@@ -504,7 +541,7 @@ class UpdateEngine(
             if (record.upstreamRepo.isNotBlank()) return true
             if (record.customRule?.enabled == true &&
                 record.customRule.hasHtmlSelectors() &&
-                record.effectiveOpenUrl().isNotBlank()
+                (record.customRule.checkUrl.isNotBlank() || record.effectiveOpenUrl().isNotBlank())
             ) return true
             return when (record.sourceType) {
                 SourceType.GITHUB,
@@ -523,7 +560,10 @@ class UpdateEngine(
             if (record.isExcluded) return "Запись исключена из обновлений"
             if (record.updatePolicy == UpdatePolicy.FREEZE) return "Обновления заморожены (смени политику)"
             if (record.customRule?.enabled == true && record.customRule.hasHtmlSelectors()) {
-                return if (record.effectiveOpenUrl().isBlank()) {
+                val ruleUrl = record.customRule.checkUrl
+                    .ifBlank { record.customRule.sourceUrl }
+                    .ifBlank { record.effectiveOpenUrl() }
+                return if (ruleUrl.isBlank()) {
                     "Укажи ссылку источника для правила поиска"
                 } else null
             }
@@ -660,7 +700,10 @@ class UpdateEngine(
             return Result.failure(err)
         }
 
-        var current = if (overrideDownloadUrl.isBlank() && record.latestAssetUrl.isBlank() && record.sourceType != SourceType.RUSTORE) {
+        val hasHtmlRule = record.customRule?.enabled == true && record.customRule.hasHtmlSelectors()
+        var current = if (overrideDownloadUrl.isBlank() && record.latestAssetUrl.isBlank() &&
+            (record.sourceType != SourceType.RUSTORE || hasHtmlRule)
+        ) {
             checkRecord(record)
         } else record
 
@@ -669,15 +712,13 @@ class UpdateEngine(
             .ifBlank { if (current.sourceType == SourceType.DIRECT_APK) current.effectiveOpenUrl() else "" }
 
         // Resolve RuStore direct download link on demand (handles both single APK and split-APK ZIP)
-        if (downloadUrl.isBlank() && current.sourceType == SourceType.RUSTORE) {
+        if (downloadUrl.isBlank() && current.sourceType == SourceType.RUSTORE && !hasHtmlRule) {
             val pkg = current.packageOrModuleId.ifBlank {
                 current.effectiveOpenUrl().substringAfter("/app/").substringBefore("?").substringBefore("/")
             }
             val rsRes = runCatching {
                 val info = SourceClients.fetchRuStoreInfo(pkg).getOrThrow()
-                val dl = info.directApkUrl.ifBlank {
-                    SourceClients.fetchRuStoreDownloadUrl(info.appId).getOrThrow()
-                }
+                val dl = SourceClients.fetchRuStoreDownloadUrl(info.appId).getOrThrow()
                 info to dl
             }
             if (rsRes.isFailure) {

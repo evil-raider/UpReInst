@@ -598,6 +598,8 @@ object FourPdaParser {
     private fun decodeFileName(raw: String): String =
         runCatching { URLDecoder.decode(raw, "windows-1251") }.getOrDefault(raw)
 
+    private val NUMERIC_ENTITY_REGEX = Regex("""&#(\d+);|&#x([0-9a-fA-F]+);""")
+
     private fun toPlainText(raw: String): String =
         raw.replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), " ")
             .replace(HTML_TAG_REGEX, " ")
@@ -607,6 +609,12 @@ object FourPdaParser {
             .replace("&quot;", "\"")
             .replace("&#39;", "'")
             .replace("&nbsp;", " ")
+            .replace(NUMERIC_ENTITY_REGEX) { m ->
+                val cp = m.groupValues[1].toIntOrNull()
+                    ?: m.groupValues[2].toIntOrNull(16)
+                    ?: return@replace m.value
+                runCatching { String(Character.toChars(cp)) }.getOrDefault(m.value)
+            }
             .replace(WS_REGEX, " ")
             .trim()
 }

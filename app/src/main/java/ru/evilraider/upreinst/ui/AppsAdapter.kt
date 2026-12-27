@@ -71,55 +71,48 @@ class AppsAdapter(
             // Line 2: package name or KernelSU module ID
             b.appPackage.text = rec.packageOrModuleId.ifBlank { rec.sourceType.label }
 
-            // Line 3: error (red), stale LLM (red), Play no-auto-update (amber), user note (muted), or manual reason (amber)
+            // Line 3: important status / problem info only (full width, multi-line; hidden when OK)
             when {
                 rec.lastError.isNotBlank() && !rec.isExcluded -> {
-                    b.appNote.visibility = View.VISIBLE
-                    b.appNote.text = rec.lastError
-                    b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.status_err_text))
-                    b.appNote.alpha = 0.9f
+                    b.appStatusInfo.visibility = View.VISIBLE
+                    b.appStatusInfo.text = rec.lastError
+                    b.appStatusInfo.setTextColor(ContextCompat.getColor(ctx, R.color.status_err_text))
+                    b.appStatusInfo.alpha = 0.92f
                 }
                 status == EntryStatus.LLM_STALE -> {
-                    b.appNote.visibility = View.VISIBLE
+                    b.appStatusInfo.visibility = View.VISIBLE
                     val days = rec.llmDaysSinceUpdate(nowMs)
-                    b.appNote.text = if (rec.note.isNotBlank()) {
-                        "LLM без обновл. ${days}д • ${rec.note}"
-                    } else {
-                        "LLM без обновл. ${days}д"
-                    }
-                    b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.status_err_text))
-                    b.appNote.alpha = 0.95f
+                    b.appStatusInfo.text = "LLM без обновл. ${days}д"
+                    b.appStatusInfo.setTextColor(ContextCompat.getColor(ctx, R.color.status_err_text))
+                    b.appStatusInfo.alpha = 0.95f
                 }
                 rec.isPlayAutoUpdateOff && !rec.isExcluded -> {
-                    b.appNote.visibility = View.VISIBLE
-                    b.appNote.text = if (rec.note.isNotBlank()) {
-                        "Автообн. в Play выкл. • ${rec.note}"
-                    } else {
-                        "Автообн. в Play выкл."
-                    }
-                    b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.status_warn_text))
-                    b.appNote.alpha = 0.95f
+                    b.appStatusInfo.visibility = View.VISIBLE
+                    b.appStatusInfo.text = "Автообн. в Play выкл."
+                    b.appStatusInfo.setTextColor(ContextCompat.getColor(ctx, R.color.status_warn_text))
+                    b.appStatusInfo.alpha = 0.95f
                 }
                 rec.manualReason.isNotBlank() && !rec.deferredUntilManualCycle && !rec.isExcluded -> {
-                    b.appNote.visibility = View.VISIBLE
-                    b.appNote.text = if (rec.note.isNotBlank()) {
-                        "${rec.manualReason} • ${rec.note}"
-                    } else {
-                        rec.manualReason
-                    }
-                    b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.status_warn_text))
-                    b.appNote.alpha = 0.92f
-                }
-                rec.note.isNotBlank() -> {
-                    b.appNote.visibility = View.VISIBLE
-                    b.appNote.text = rec.note
-                    b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.pill_neutral_text))
-                    b.appNote.alpha = 0.85f
+                    b.appStatusInfo.visibility = View.VISIBLE
+                    b.appStatusInfo.text = rec.manualReason
+                    b.appStatusInfo.setTextColor(ContextCompat.getColor(ctx, R.color.status_warn_text))
+                    b.appStatusInfo.alpha = 0.92f
                 }
                 else -> {
-                    b.appNote.visibility = View.GONE
-                    b.appNote.text = ""
+                    b.appStatusInfo.visibility = View.GONE
+                    b.appStatusInfo.text = ""
                 }
+            }
+
+            // Line 4: user's own note from the note field (full width, multi-line; hidden if empty)
+            if (rec.note.isNotBlank()) {
+                b.appNote.visibility = View.VISIBLE
+                b.appNote.text = rec.note
+                b.appNote.setTextColor(ContextCompat.getColor(ctx, R.color.pill_neutral_text))
+                b.appNote.alpha = 0.85f
+            } else {
+                b.appNote.visibility = View.GONE
+                b.appNote.text = ""
             }
 
             // Async icon loading with bounded LruCache to prevent scroll jank

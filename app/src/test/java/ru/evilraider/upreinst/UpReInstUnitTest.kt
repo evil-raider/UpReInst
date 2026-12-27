@@ -539,13 +539,31 @@ class UpReInstUnitTest {
         assertEquals("MirPay", rsInfo.appName)
         assertTrue(rsInfo.updatedAtEpochMs > 0L)
 
-        // RuStore self-update (ru.vk.store) parser from rustore.ru/instruction
+        // RuStore catalog HTML fallback parser (versionName + appId)
+        val rsCatalogHtml = """
+            {"app":{\"appId\":537791,\"versionName\":\"17.16.0\"}}
+        """.trimIndent()
+        val rsCat = SourceClients.parseRuStoreCatalogHtml(rsCatalogHtml)
+        assertEquals(537791L, rsCat?.appId)
+        assertEquals("17.16.0", rsCat?.versionName)
+
+        // Declarative ParserRule with checkUrl for RuStore self-update (no hardcoding in app)
+        val rsSelfRule = ru.evilraider.upreinst.data.ParserRule(
+            targetRecordId = "app:ru.vk.store",
+            packageOrModuleId = "ru.vk.store",
+            checkUrl = "https://www.rustore.ru/instruction",
+            versionRegex = """RuStore-mobile-([0-9]+(?:\.[0-9]+)+)\.apk""",
+            downloadUrlRegex = """(https://static\.rustore\.ru/[^"'\s\\<>]+RuStore-mobile-[0-9]+(?:\.[0-9]+)+\.apk)""",
+            charset = "utf-8"
+        )
+        assertEquals(rsSelfRule, ru.evilraider.upreinst.data.ParserRule.fromJson(rsSelfRule.toJson()))
         val rsSelfHtml = """
             {"tv":"https://static.rustore.ru/release/RuStoreTV.apk","mobile":"https://static.rustore.ru/rustore-releases/stable/RuStore-mobile-1.118.0.4.apk"}
         """.trimIndent()
-        val rsSelf = SourceClients.parseRuStoreSelfInstructionHtml(rsSelfHtml)
-        assertEquals("1.118.0.4", rsSelf?.versionName)
-        assertEquals("https://static.rustore.ru/rustore-releases/stable/RuStore-mobile-1.118.0.4.apk", rsSelf?.directApkUrl)
+        val rsSelfRes = ru.evilraider.upreinst.data.RuleEngine.applyHtmlRule(rsSelfHtml, rsSelfRule.checkUrl, rsSelfRule)
+        assertEquals(null, rsSelfRes.error)
+        assertEquals("1.118.0.4", rsSelfRes.version)
+        assertEquals("https://static.rustore.ru/rustore-releases/stable/RuStore-mobile-1.118.0.4.apk", rsSelfRes.downloadUrl)
 
         // Google Play probe HTML parser
         val gpHtml = """<html><head><title>TickTick: To Do List - Apps on Google Play</title></head><body><div>Updated on</div><div>Dec 18, 2026</div></body></html>"""

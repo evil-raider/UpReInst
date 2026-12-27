@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-27T01:16:00Z",
+  "rules": [
+    {
+      "schemaVersion": 2,
+      "targetRecordId": "app:ru.vk.store",
+      "packageOrModuleId": "ru.vk.store",
+      "checkUrl": "https://www.rustore.ru/instruction",
+      "versionRegex": "RuStore-mobile-([0-9]+(?:\\.[0-9]+)+)\\.apk",
+      "downloadUrlRegex": "(https://static\\.rustore\\.ru/[^\"'\\s\\\\<>]+RuStore-mobile-[0-9]+(?:\\.[0-9]+)+\\.apk)",
+      "charset": "utf-8",
+      "enabled": true
+    },
+    {
+      "schemaVersion": 2,
+      "targetRecordId": "app:com.hb.dialer.free",
+      "packageOrModuleId": "com.hb.dialer.free",
+      "assetRegex": "с записью с микрофона",
+      "assetRegex2": "4PDA",
+      "scanLastPages": 3,
+      "requireModKeywords": false,
+      "charset": "windows-1251",
+      "enabled": true
+    },
+    {
+      "schemaVersion": 2,
+      "targetRecordId": "seed:wps",
+      "packageOrModuleId": "cn.wps.moffice_eng",
+      "assetRegex": "balatan",
+      "assetRegex2": "youarefinished",
+      "assetRegex3": "premium|pro|mod",
+      "preferModder": "Balatan",
+      "spoilerHint": "Модификации",
+      "scanLastPages": 7,
+      "requireModKeywords": true,
+      "charset": "windows-1251",
+      "enabled": true
+    }
+  ]
+}

@@ -24,6 +24,7 @@ data class ParserRule(
     val entryType: EntryType? = null,
     val updatePolicy: UpdatePolicy? = null,
     val sourceUrl: String = "",
+    val checkUrl: String = "",
     val backupSourceUrl: String = "",
     val upstreamRepo: String = "",
     val assetRegex: String = "",
@@ -69,6 +70,7 @@ data class ParserRule(
         if (entryType != null) put("entryType", entryType.name)
         if (updatePolicy != null) put("updatePolicy", updatePolicy.name)
         put("sourceUrl", sourceUrl)
+        if (checkUrl.isNotBlank()) put("checkUrl", checkUrl)
         put("backupSourceUrl", backupSourceUrl)
         put("upstreamRepo", upstreamRepo)
         put("assetRegex", assetRegex)
@@ -113,6 +115,7 @@ data class ParserRule(
                 entryType = rawEntry.takeIf { it.isNotBlank() }?.let { EntryType.fromName(it) },
                 updatePolicy = rawPolicy.takeIf { it.isNotBlank() }?.let { UpdatePolicy.fromName(it) },
                 sourceUrl = obj.optString("sourceUrl").trim(),
+                checkUrl = obj.optString("checkUrl").trim(),
                 backupSourceUrl = obj.optString("backupSourceUrl").trim(),
                 upstreamRepo = obj.optString("upstreamRepo").trim(),
                 assetRegex = merged.getOrElse(0) { "" },
