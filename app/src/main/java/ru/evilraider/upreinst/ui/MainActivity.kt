@@ -164,7 +164,7 @@ class MainActivity : AppCompatActivity() {
         if (intent == null) return
         // Handle Google Drive OAuth 2.0 PKCE redirect
         val data = intent.data
-        if (data != null && data.scheme == "ru.evilraider.upreinst" && data.host == "oauth2redirect") {
+        if (data != null && data.scheme == "ru.evilraider.upreinst" && data.path == "/oauth2redirect") {
             intent.data = null
             val code = data.getQueryParameter("code")
             val error = data.getQueryParameter("error")

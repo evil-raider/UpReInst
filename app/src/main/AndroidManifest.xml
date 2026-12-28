@@ -37,7 +37,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:host="oauth2redirect"
+                    android:path="/oauth2redirect"
                     android:scheme="ru.evilraider.upreinst" />
             </intent-filter>
         </activity>

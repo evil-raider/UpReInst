@@ -357,7 +357,7 @@ class GoogleDriveClient(private val settings: SettingsStore) {
     }
 
     companion object {
-        const val REDIRECT_URI = "ru.evilraider.upreinst://oauth2redirect"
+        const val REDIRECT_URI = "ru.evilraider.upreinst:/oauth2redirect"
         const val SCOPE = "https://www.googleapis.com/auth/drive.file"
         const val FOLDER_NAME = "UpReInst_Backups"
         private val FOLDER_ID_REGEX = Regex("[A-Za-z0-9_\\-]+")
