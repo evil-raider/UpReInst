@@ -1,5 +1,6 @@
 package ru.evilraider.upreinst.ui
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -8,11 +9,17 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,6 +53,34 @@ class SettingsFragment : Fragment() {
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) importRulesFromUri(uri)
+    }
+
+    private val driveAuthLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK || result.data == null) {
+            toast("Авторизация Google Диска отменена")
+            return@registerForActivityResult
+        }
+        val app = requireActivity().application as UpReInstApp
+        runCatching {
+            Identity.getAuthorizationClient(requireContext())
+                .getAuthorizationResultFromIntent(result.data)
+        }.onSuccess { authResult ->
+            val token = authResult.accessToken.orEmpty()
+            if (token.isBlank()) {
+                toast("Не получен токен доступа Google")
+            } else {
+                completeDriveConnect(app, token)
+            }
+        }.onFailure { e ->
+            AppLog.warn("Drive", "getAuthorizationResultFromIntent failed: ${e.message}")
+            if (e is ApiException && e.statusCode == CommonStatusCodes.DEVELOPER_ERROR) {
+                toast("Ошибка настройки Android-клиента (код 10): проверь пакет и SHA-1 в Google Cloud")
+            } else {
+                toast("Ошибка Google Диска: ${e.message}")
+            }
+        }
     }
 
     override fun onCreateView(
@@ -175,17 +210,50 @@ class SettingsFragment : Fragment() {
         b.btnDriveConnect.setOnClickListener {
             saveSettings(app, silent = true)
             if (app.settings.isDriveConnected()) {
-                app.settings.clearDriveAuth()
-                WorkScheduler.scheduleAll(app, app.settings)
-                loadFromSettings(app)
-                toast("Google Диск отключён")
-            } else {
-                runCatching {
-                    val authUrl = GoogleDriveClient(app.settings).buildAuthUrl()
-                    LinkLauncher.openUrl(requireContext(), authUrl).getOrThrow()
-                }.onFailure {
-                    toast("Ошибка: ${it.message}")
+                viewLifecycleOwner.lifecycleScope.launch {
+                    withContext(Dispatchers.IO) {
+                        GoogleDriveClient(app, app.settings).disconnect()
+                    }
+                    if (!isAdded || _binding == null) return@launch
+                    WorkScheduler.scheduleAll(app, app.settings)
+                    refreshSummary(app)
+                    toast("Google Диск отключён")
                 }
+            } else {
+                val availability = GoogleApiAvailability.getInstance()
+                    .isGooglePlayServicesAvailable(requireContext())
+                if (availability != ConnectionResult.SUCCESS) {
+                    toast("Google Play Services недоступны на устройстве")
+                    return@setOnClickListener
+                }
+                Identity.getAuthorizationClient(requireActivity())
+                    .authorize(GoogleDriveClient.buildAuthorizationRequest(accountEmail = null))
+                    .addOnSuccessListener { authResult ->
+                        if (!isAdded) return@addOnSuccessListener
+                        if (authResult.hasResolution()) {
+                            val pi = authResult.pendingIntent
+                            if (pi == null) {
+                                toast("Google Play Services не вернул окно авторизации")
+                                return@addOnSuccessListener
+                            }
+                            runCatching {
+                                driveAuthLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                            }.onFailure { e ->
+                                AppLog.warn("Drive", "launch resolution failed: ${e.message}")
+                                toast("Не удалось открыть окно авторизации: ${e.message}")
+                            }
+                        } else {
+                            completeDriveConnect(app, authResult.accessToken.orEmpty())
+                        }
+                    }
+                    .addOnFailureListener { e ->
+                        AppLog.warn("Drive", "authorize failed: ${e.message}")
+                        if (e is ApiException && e.statusCode == CommonStatusCodes.DEVELOPER_ERROR) {
+                            toast("Ошибка настройки Android-клиента (код 10): проверь пакет и SHA-1 в Google Cloud")
+                        } else {
+                            toast("Ошибка Google Диска: ${e.message}")
+                        }
+                    }
             }
         }
         b.btnDriveGuide.setOnClickListener { showDriveGuideDialog() }
@@ -365,7 +433,6 @@ class SettingsFragment : Fragment() {
         )
         val curAbiIdx = abiOptions.indexOfFirst { it.first == s.preferredAbi }.coerceAtLeast(0)
         b.spinnerAbi.setSelection(curAbiIdx)
-        b.editDriveClientId.setText(s.driveClientId)
         b.editGithubToken.setText(s.githubToken)
         b.switchDetailedLogging.isChecked = s.detailedLoggingEnabled
         b.switchSocks5Enabled.isChecked = s.socks5Enabled
@@ -405,9 +472,9 @@ class SettingsFragment : Fragment() {
         val proxyInfo = if (s.isSocks5Active()) "${s.socks5Host}:${s.socks5Port}" else "выкл."
         val logInfo = if (s.detailedLoggingEnabled) "подробный" else "обычный"
         b.driveStatusText.text = if (s.isDriveConnected()) {
-            "Подключён: ${s.driveConnectedEmail.ifBlank { "OAuth OK" }}"
+            "Подключён: ${s.driveConnectedEmail.ifBlank { "Google Play Services OK" }}"
         } else {
-            "Не подключён (требуется Client ID из Google Cloud)"
+            "Не подключён (через аккаунт Google на устройстве)"
         }
         b.btnDriveConnect.text = if (s.isDriveConnected()) "Отключить Диск" else "Подключить Диск"
 
@@ -447,7 +514,6 @@ class SettingsFragment : Fragment() {
         s.launcherPackage = b.editLauncherPkg.text?.toString().orEmpty()
         s.autoReturnDelayMs = b.editReturnDelay.text?.toString()?.toLongOrNull() ?: 1500L
         s.preferredAbi = abiKeys.getOrElse(b.spinnerAbi.selectedItemPosition) { "auto" }
-        s.driveClientId = b.editDriveClientId.text?.toString().orEmpty()
         s.githubToken = b.editGithubToken.text?.toString().orEmpty()
         s.detailedLoggingEnabled = b.switchDetailedLogging.isChecked
         AppLog.detailedEnabled = s.detailedLoggingEnabled
@@ -470,13 +536,30 @@ class SettingsFragment : Fragment() {
         if (!silent) toast("Настройки сохранены, расписание обновлено")
     }
 
+    private fun completeDriveConnect(app: UpReInstApp, accessToken: String) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                GoogleDriveClient(app, app.settings).completeAuthorization(accessToken)
+            }
+            if (!isAdded || _binding == null) return@launch
+            res.onSuccess { email ->
+                WorkScheduler.scheduleAll(app, app.settings)
+                refreshSummary(app)
+                val suffix = if (email.isNotBlank()) ": $email" else ""
+                toast("Google Диск подключён$suffix")
+            }.onFailure { e ->
+                toast("Ошибка подключения Диска: ${e.message}")
+            }
+        }
+    }
+
     private fun showRestoreDialog(app: UpReInstApp) {
         viewLifecycleOwner.lifecycleScope.launch {
             val (localFiles, driveFiles) = withContext(Dispatchers.IO) {
                 val bm = BackupManager(app, app.db, app.settings)
                 val local = bm.listLocalBackups()
                 val drive = if (app.settings.isDriveConnected()) {
-                    GoogleDriveClient(app.settings).listBackups().getOrDefault(emptyList())
+                    GoogleDriveClient(app, app.settings).listBackups().getOrDefault(emptyList())
                 } else emptyList()
                 local to drive
             }
@@ -519,7 +602,7 @@ class SettingsFragment : Fragment() {
                     } else null
                     try {
                         val target = localFile ?: run {
-                            GoogleDriveClient(app.settings).downloadBackup(isDriveId!!, tmpDriveFile!!).getOrThrow()
+                            GoogleDriveClient(app, app.settings).downloadBackup(isDriveId!!, tmpDriveFile!!).getOrThrow()
                         }
                         bm.restoreFromZip(target, restoreLawndesk = withLauncher)
                             .getOrElse { "Ошибка: ${it.message}" }
@@ -534,19 +617,28 @@ class SettingsFragment : Fragment() {
 
     private fun showDriveGuideDialog() {
         val guide = """
-            1. Открой console.cloud.google.com → создай бесплатный проект.
-            2. Включи API: Google Drive API.
-            3. OAuth consent screen → External → добавь свой Gmail в Test users.
-            4. Credentials → Create Credentials → OAuth Client ID → тип «Desktop app» (или Android с пакетом ru.evilraider.upreinst и SHA-1 ключа).
-            5. Скопируй Client ID сюда и нажми «Подключить Диск».
-            
-            Хранится только доступ к созданной папке UpReInst_Backups (scope: drive.file).
+            Авторизация работает напрямую через Google Play Services (без браузера, без redirect URI и без ввода ключей в приложение).
+
+            Настройка в Google Cloud Console (один раз):
+            1. Открой console.cloud.google.com → создай или выбери проект.
+            2. APIs & Services → Library → найди и включи «Google Drive API».
+            3. В меню слева: Google Auth Platform → Branding / Audience:
+               • для Google Workspace выбери Audience = Internal (токены не протухают, тест-юзеры не нужны);
+               • для обычного @gmail.com выбери External и добавь свой email в Test users.
+            4. Google Auth Platform → Clients → Create client → тип «Android»:
+               • Package name: ru.evilraider.upreinst
+               • SHA-1: 1F:82:5C:54:26:8B:C4:C9:61:B4:A1:2F:DE:0E:74:8F:D0:22:4D:0C
+               • Нажми Create (изменения применяются 5–15 минут).
+            5. Копировать Client ID в приложение НЕ нужно — просто нажми «Подключить Диск» и выбери аккаунт.
+
+            Доступ запрашивается только к папке UpReInst_Backups (scope: drive.file).
         """.trimIndent()
-        AlertDialog.Builder(requireContext())
+        val dlg = AlertDialog.Builder(requireContext())
             .setTitle("Настройка Google Диска")
             .setMessage(guide)
             .setPositiveButton("Понятно", null)
             .show()
+        dlg.findViewById<android.widget.TextView>(android.R.id.message)?.setTextIsSelectable(true)
     }
 
     private fun showGithubTokenGuideDialog() {

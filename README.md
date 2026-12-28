@@ -11,14 +11,19 @@ Root-first Android-менеджер списка софта, KernelSU-модул
   - Новые приложения добавляются в базу автоматически.
   - Автообновление (по умолчанию раз в 14 дней) — уведомление **только при поломке**.
   - Ручная ревизия (по умолчанию раз в 30 дней) — одно сводное уведомление (неизвестные источники, ручные моды, обновившиеся апстримы, сбои автообновления, не установленные приложения с возможностью отложить/удалить).
-- **Бэкапы:** единый ZIP (база + настройки + данные Lawndesk) раз в 14 дней, ротация **12 последних копий** локально и **12 последних копий** на Google Диске (OAuth 2.0 PKCE + REST API v3, работает и без Play Services).
+- **Бэкапы:** единый ZIP (база + настройки + данные Lawndesk) раз в 2 недели, ротация **12 последних копий** локально и **12 последних копий** на Google Диске (Google Play Services `AuthorizationClient` + Drive REST API v3).
 
-## Настройка Google Диска (OAuth 2.0)
-1. В [Google Cloud Console](https://console.cloud.google.com/) создайте бесплатный проект.
-2. Включите **Google Drive API**.
-3. В **OAuth consent screen** (External) добавьте свой Gmail в **Test users**.
-4. В **Credentials → Create Credentials → OAuth client ID** создайте клиент **Desktop app** (или Android: `ru.evilraider.upreinst`).
-5. Вставьте Client ID во вкладку **Настройки → Google Диск** и нажмите **Подключить Диск**.
+## Настройка Google Диска
+Авторизация работает напрямую через Google Play Services (без браузера, без redirect URI и без ввода ключей в приложение).
+1. В [Google Cloud Console](https://console.cloud.google.com/) создайте или выберите проект.
+2. В **APIs & Services → Library** включите **Google Drive API**.
+3. В **Google Auth Platform → Branding / Audience**:
+   - для Google Workspace выберите **Internal** (токены не протухают, тест-юзеры не нужны);
+   - для обычного `@gmail.com` выберите **External** и добавьте свой email в **Test users**.
+4. В **Google Auth Platform → Clients → Create client** создайте клиент типа **Android**:
+   - Package name: `ru.evilraider.upreinst`
+   - SHA-1: `1F:82:5C:54:26:8B:C4:C9:61:B4:A1:2F:DE:0E:74:8F:D0:22:4D:0C`
+5. В приложении откройте **Настройки → Google Диск** и нажмите **Подключить Диск** (доступ запрашивается только к папке `UpReInst_Backups`, scope: `drive.file`).
 
 ## Релизы и CI/CD
 Каждый push в `main` (и ручной запуск `workflow_dispatch`) собирает подписанный APK, автоматически присваивает тег `vX.Y.Z` и публикует GitHub Release с файлом `UpReInst-<версия>.apk` и `.sha256`.

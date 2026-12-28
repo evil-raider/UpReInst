@@ -215,26 +215,10 @@ class SettingsStore(context: Context) {
         get() = prefs.getLong(K_LAST_DRIVE_BACKUP, 0L)
         set(value) = prefs.edit().putLong(K_LAST_DRIVE_BACKUP, value).apply()
 
-    // Google Drive OAuth 2.0 (PKCE)
-    var driveClientId: String
-        get() = prefs.getString(K_DRIVE_CLIENT_ID, "").orEmpty()
-        set(value) = prefs.edit().putString(K_DRIVE_CLIENT_ID, value.trim()).apply()
-
-    var driveAccessToken: String
-        get() = prefs.getString(K_DRIVE_ACCESS_TOKEN, "").orEmpty()
-        set(value) = prefs.edit().putString(K_DRIVE_ACCESS_TOKEN, value).apply()
-
-    var driveRefreshToken: String
-        get() = prefs.getString(K_DRIVE_REFRESH_TOKEN, "").orEmpty()
-        set(value) = prefs.edit().putString(K_DRIVE_REFRESH_TOKEN, value).apply()
-
-    var driveTokenExpiresAtMs: Long
-        get() = prefs.getLong(K_DRIVE_TOKEN_EXPIRES, 0L)
-        set(value) = prefs.edit().putLong(K_DRIVE_TOKEN_EXPIRES, value).apply()
-
-    var driveCodeVerifier: String
-        get() = prefs.getString(K_DRIVE_CODE_VERIFIER, "").orEmpty()
-        set(value) = prefs.edit().putString(K_DRIVE_CODE_VERIFIER, value).apply()
+    // Google Drive (Google Play Services AuthorizationClient)
+    var driveConnected: Boolean
+        get() = prefs.getBoolean(K_DRIVE_CONNECTED, false)
+        set(value) = prefs.edit().putBoolean(K_DRIVE_CONNECTED, value).apply()
 
     var driveFolderId: String
         get() = prefs.getString(K_DRIVE_FOLDER_ID, "").orEmpty()
@@ -248,17 +232,14 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(K_SEED_INIT, false)
         set(value) = prefs.edit().putBoolean(K_SEED_INIT, value).apply()
 
-    fun isDriveConnected(): Boolean =
-        driveClientId.isNotBlank() && (driveRefreshToken.isNotBlank() || driveAccessToken.isNotBlank())
+    fun isDriveConnected(): Boolean = driveConnected
 
     fun clearDriveAuth() {
         prefs.edit()
-            .remove(K_DRIVE_ACCESS_TOKEN)
-            .remove(K_DRIVE_REFRESH_TOKEN)
-            .remove(K_DRIVE_TOKEN_EXPIRES)
-            .remove(K_DRIVE_CODE_VERIFIER)
+            .remove(K_DRIVE_CONNECTED)
             .remove(K_DRIVE_FOLDER_ID)
             .remove(K_DRIVE_EMAIL)
+            .apply { LEGACY_DRIVE_KEYS.forEach(::remove) }
             .apply()
     }
 
@@ -286,7 +267,6 @@ class SettingsStore(context: Context) {
         put("socks5Host", socks5Host)
         put("socks5Port", socks5Port)
         put("socks5Username", socks5Username)
-        put("driveClientId", driveClientId)
         put("driveFolderId", driveFolderId)
     }
 
@@ -323,9 +303,6 @@ class SettingsStore(context: Context) {
         if (obj.has("socks5Port")) socks5Port = obj.optInt("socks5Port", 1080)
         if (obj.has("socks5Username") && socks5Username.isBlank()) {
             socks5Username = obj.optString("socks5Username")
-        }
-        if (obj.has("driveClientId") && driveClientId.isBlank()) {
-            driveClientId = obj.optString("driveClientId")
         }
         if (obj.has("driveFolderId") && driveFolderId.isBlank()) {
             driveFolderId = obj.optString("driveFolderId")
@@ -369,14 +346,17 @@ class SettingsStore(context: Context) {
         private const val K_LAST_MANUAL_NOTIFY = "last_manual_notify"
         private const val K_LAST_BACKUP = "last_backup"
         private const val K_LAST_DRIVE_BACKUP = "last_drive_backup"
-        private const val K_DRIVE_CLIENT_ID = "drive_client_id"
-        private const val K_DRIVE_ACCESS_TOKEN = "drive_access_token"
-        private const val K_DRIVE_REFRESH_TOKEN = "drive_refresh_token"
-        private const val K_DRIVE_TOKEN_EXPIRES = "drive_token_expires"
-        private const val K_DRIVE_CODE_VERIFIER = "drive_code_verifier"
+        private const val K_DRIVE_CONNECTED = "drive_connected"
         private const val K_DRIVE_FOLDER_ID = "drive_folder_id"
         private const val K_DRIVE_EMAIL = "drive_email"
         private const val K_SEED_INIT = "seed_initialized"
+        private val LEGACY_DRIVE_KEYS = listOf(
+            "drive_client_id",
+            "drive_access_token",
+            "drive_refresh_token",
+            "drive_token_expires",
+            "drive_code_verifier"
+        )
 
         internal fun daysToWeeks(days: Int, minWeeks: Int, maxWeeks: Int): Int =
             ((days.coerceAtLeast(1) + 3) / 7).coerceIn(minWeeks, maxWeeks)

@@ -115,7 +115,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 if (runAttemptCount > 0) {
                     val latest = bm.listLocalBackups().firstOrNull()
                     if (latest != null && app.settings.isDriveConnected()) {
-                        val up = GoogleDriveClient(app.settings)
+                        val up = GoogleDriveClient(app, app.settings)
                             .uploadBackupAndRotate(latest, app.settings.backupKeepCount)
                         return@withCycleLock if (up.isSuccess || runAttemptCount >= 2) Result.success() else Result.retry()
                     }

@@ -1,10 +1,15 @@
 package ru.evilraider.upreinst.backup
 
-import android.net.Uri
-import android.util.Base64
+import android.accounts.Account
+import android.content.Context
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.ClearTokenRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.auth.api.identity.RevokeAccessRequest
+import com.google.android.gms.common.api.Scope
+import com.google.android.gms.tasks.Tasks
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -13,8 +18,6 @@ import ru.evilraider.upreinst.data.SettingsStore
 import ru.evilraider.upreinst.util.AppLog
 import java.io.File
 import java.net.URLEncoder
-import java.security.MessageDigest
-import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
 data class DriveBackupFile(
@@ -25,110 +28,105 @@ data class DriveBackupFile(
 )
 
 /**
- * Pure REST Google Drive API v3 client using OAuth 2.0 Authorization Code + PKCE.
- * Works on any Android device including custom ROMs / microG (no Play Services dependency).
+ * Pure REST Google Drive API v3 client using Google Identity Services AuthorizationClient
+ * for native Android OAuth (bound to package name + signing SHA-1 in Google Cloud Console).
  */
-class GoogleDriveClient(private val settings: SettingsStore) {
+class GoogleDriveClient(
+    context: Context,
+    private val settings: SettingsStore
+) {
+    private val appContext = context.applicationContext
 
-    fun buildAuthUrl(): String {
-        val clientId = settings.driveClientId
-        require(clientId.isNotBlank()) { "Сначала укажи Google OAuth Client ID в настройках" }
-        val verifierBytes = ByteArray(32)
-        SecureRandom().nextBytes(verifierBytes)
-        val verifier = Base64.encodeToString(verifierBytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-        settings.driveCodeVerifier = verifier
-
-        val challengeBytes = MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))
-        val challenge = Base64.encodeToString(challengeBytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-
-        return Uri.parse("https://accounts.google.com/o/oauth2/v2/auth").buildUpon()
-            .appendQueryParameter("client_id", clientId)
-            .appendQueryParameter("redirect_uri", REDIRECT_URI)
-            .appendQueryParameter("response_type", "code")
-            .appendQueryParameter("scope", SCOPE)
-            .appendQueryParameter("access_type", "offline")
-            .appendQueryParameter("prompt", "consent")
-            .appendQueryParameter("code_challenge", challenge)
-            .appendQueryParameter("code_challenge_method", "S256")
-            .build()
-            .toString()
-    }
-
-    fun exchangeCodeForToken(authCode: String): Result<Unit> = runCatching {
-        val verifier = settings.driveCodeVerifier
-        require(settings.driveClientId.isNotBlank()) { "Client ID пуст" }
-        require(verifier.isNotBlank()) { "PKCE verifier утерян — попробуй войти снова" }
-
-        val form = okhttp3.FormBody.Builder()
-            .add("client_id", settings.driveClientId)
-            .add("code", authCode)
-            .add("code_verifier", verifier)
-            .add("grant_type", "authorization_code")
-            .add("redirect_uri", REDIRECT_URI)
-            .build()
-        val tokenUrl = "https://oauth2.googleapis.com/token"
-        val req = Request.Builder()
-            .url(tokenUrl)
-            .post(form)
-            .build()
-        ru.evilraider.upreinst.net.SourceClients.executeWithRouting(tokenUrl, forCheck = false) { client, _ ->
-            client.newCall(req).execute().use { resp ->
-                val bodyStr = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    throw IllegalStateException("OAuth token error HTTP ${resp.code}: $bodyStr")
-                }
-                val obj = JSONObject(bodyStr)
-                settings.driveAccessToken = obj.getString("access_token")
-                val refresh = obj.optString("refresh_token")
-                if (refresh.isNotBlank()) settings.driveRefreshToken = refresh
-                val expiresIn = obj.optLong("expires_in", 3600L)
-                settings.driveTokenExpiresAtMs = System.currentTimeMillis() + (expiresIn - 60) * 1000L
-            }
+    fun completeAuthorization(accessToken: String): Result<String> = runCatching {
+        require(accessToken.isNotBlank()) { "Пустой токен доступа Google" }
+        synchronized(tokenLock) {
+            cachedAccessToken = accessToken
+            cachedTokenExpiresAtMs = System.currentTimeMillis() + TOKEN_CACHE_MS
+            settings.driveConnected = true
         }
         // Fetch account email best-effort
         runCatching {
             val email = fetchUserEmail()
             if (email.isNotBlank()) settings.driveConnectedEmail = email
         }
-        AppLog.log("Drive", "OAuth connected: ${settings.driveConnectedEmail}")
+        AppLog.log("Drive", "AuthorizationClient connected: ${settings.driveConnectedEmail}")
+        settings.driveConnectedEmail
+    }
+
+    fun disconnect() {
+        val email = settings.driveConnectedEmail
+        val prevToken = synchronized(tokenLock) {
+            cachedAccessToken.also {
+                cachedAccessToken = ""
+                cachedTokenExpiresAtMs = 0L
+            }
+        }
+        val authClient = runCatching { Identity.getAuthorizationClient(appContext) }.getOrNull()
+        if (authClient != null) {
+            if (prevToken.isNotBlank()) {
+                runCatching {
+                    Tasks.await(
+                        authClient.clearToken(ClearTokenRequest.builder().setToken(prevToken).build()),
+                        10,
+                        TimeUnit.SECONDS
+                    )
+                }
+            }
+            if (email.isNotBlank()) {
+                runCatching {
+                    Tasks.await(
+                        authClient.revokeAccess(
+                            RevokeAccessRequest.builder()
+                                .setAccount(Account(email, "com.google"))
+                                .setScopes(listOf(Scope(SCOPE)))
+                                .build()
+                        ),
+                        10,
+                        TimeUnit.SECONDS
+                    )
+                }
+            }
+        }
+        settings.clearDriveAuth()
+        AppLog.log("Drive", "Disconnected")
     }
 
     private fun ensureAccessToken(forceRefresh: Boolean = false): Result<String> = synchronized(tokenLock) {
         runCatching {
+            require(settings.isDriveConnected()) { "Google Диск не подключён" }
             if (!forceRefresh &&
-                settings.driveAccessToken.isNotBlank() &&
-                System.currentTimeMillis() < settings.driveTokenExpiresAtMs
+                cachedAccessToken.isNotBlank() &&
+                System.currentTimeMillis() < cachedTokenExpiresAtMs
             ) {
-                return@runCatching settings.driveAccessToken
+                return@runCatching cachedAccessToken
             }
-            val refresh = settings.driveRefreshToken
-            require(refresh.isNotBlank()) { "Google Диск не подключён" }
-            val form = okhttp3.FormBody.Builder()
-                .add("client_id", settings.driveClientId)
-                .add("refresh_token", refresh)
-                .add("grant_type", "refresh_token")
-                .build()
-            val tokenUrl = "https://oauth2.googleapis.com/token"
-            val req = Request.Builder()
-                .url(tokenUrl)
-                .post(form)
-                .build()
-            ru.evilraider.upreinst.net.SourceClients.executeWithRouting(tokenUrl, forCheck = false) { client, _ ->
-                client.newCall(req).execute().use { resp ->
-                    val bodyStr = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) {
-                        throw IllegalStateException("Не удалось обновить токен Drive (HTTP ${resp.code})")
-                    }
-                    val obj = JSONObject(bodyStr)
-                    val newToken = obj.getString("access_token")
-                    val rotatedRefresh = obj.optString("refresh_token")
-                    if (rotatedRefresh.isNotBlank()) settings.driveRefreshToken = rotatedRefresh
-                    val expiresIn = obj.optLong("expires_in", 3600L)
-                    settings.driveAccessToken = newToken
-                    settings.driveTokenExpiresAtMs = System.currentTimeMillis() + (expiresIn - 60) * 1000L
-                    newToken
+            val authClient = Identity.getAuthorizationClient(appContext)
+            if (forceRefresh && cachedAccessToken.isNotBlank()) {
+                runCatching {
+                    Tasks.await(
+                        authClient.clearToken(ClearTokenRequest.builder().setToken(cachedAccessToken).build()),
+                        10,
+                        TimeUnit.SECONDS
+                    )
                 }
+                cachedAccessToken = ""
+                cachedTokenExpiresAtMs = 0L
             }
+            val result = Tasks.await(
+                authClient.authorize(buildAuthorizationRequest(settings.driveConnectedEmail.ifBlank { null })),
+                20,
+                TimeUnit.SECONDS
+            )
+            if (result.hasResolution()) {
+                throw IllegalStateException("Требуется повторно подключить Google Диск в настройках")
+            }
+            val token = result.accessToken.orEmpty()
+            if (token.isBlank()) {
+                throw IllegalStateException("Google Play Services не вернул токен доступа")
+            }
+            cachedAccessToken = token
+            cachedTokenExpiresAtMs = System.currentTimeMillis() + TOKEN_CACHE_MS
+            token
         }
     }
 
@@ -357,10 +355,25 @@ class GoogleDriveClient(private val settings: SettingsStore) {
     }
 
     companion object {
-        const val REDIRECT_URI = "ru.evilraider.upreinst:/oauth2redirect"
         const val SCOPE = "https://www.googleapis.com/auth/drive.file"
         const val FOLDER_NAME = "UpReInst_Backups"
+        private const val TOKEN_CACHE_MS = 45L * 60L * 1000L
         private val FOLDER_ID_REGEX = Regex("[A-Za-z0-9_\\-]+")
         private val tokenLock = Any()
+
+        @Volatile
+        private var cachedAccessToken: String = ""
+
+        @Volatile
+        private var cachedTokenExpiresAtMs: Long = 0L
+
+        fun buildAuthorizationRequest(accountEmail: String? = null): AuthorizationRequest {
+            val builder = AuthorizationRequest.builder()
+                .setRequestedScopes(listOf(Scope(SCOPE)))
+            if (!accountEmail.isNullOrBlank()) {
+                builder.setAccount(Account(accountEmail, "com.google"))
+            }
+            return builder.build()
+        }
     }
 }

@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -17,13 +16,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.ImageViewCompat
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import ru.evilraider.upreinst.R
 import ru.evilraider.upreinst.UpReInstApp
-import ru.evilraider.upreinst.backup.GoogleDriveClient
 import ru.evilraider.upreinst.data.ListFilter
 import ru.evilraider.upreinst.databinding.ActivityMainBinding
 
@@ -162,33 +157,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
-        // Handle Google Drive OAuth 2.0 PKCE redirect
-        val data = intent.data
-        if (data != null && data.scheme == "ru.evilraider.upreinst" && data.path == "/oauth2redirect") {
-            intent.data = null
-            val code = data.getQueryParameter("code")
-            val error = data.getQueryParameter("error")
-            if (!error.isNullOrBlank()) {
-                Toast.makeText(this, "OAuth отменён: $error", Toast.LENGTH_LONG).show()
-                return
-            }
-            if (!code.isNullOrBlank()) {
-                val app = application as UpReInstApp
-                lifecycleScope.launch {
-                    val res = withContext(Dispatchers.IO) {
-                        GoogleDriveClient(app.settings).exchangeCodeForToken(code)
-                    }
-                    if (isFinishing || isDestroyed) return@launch
-                    res.onSuccess {
-                        Toast.makeText(this@MainActivity, "Google Диск подключён!", Toast.LENGTH_LONG).show()
-                        openSettingsTab()
-                    }.onFailure {
-                        Toast.makeText(this@MainActivity, "Ошибка Drive OAuth: ${it.message}", Toast.LENGTH_LONG).show()
-                    }
-                }
-            }
-            return
-        }
 
         val filterName = intent.getStringExtra(EXTRA_OPEN_FILTER)
         if (!filterName.isNullOrBlank()) {

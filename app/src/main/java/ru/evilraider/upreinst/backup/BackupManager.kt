@@ -98,7 +98,7 @@ class BackupManager(
         var driveOk = false
         var driveErr: String? = null
         if (uploadToDrive && settings.isDriveConnected()) {
-            val dRes = GoogleDriveClient(settings).uploadBackupAndRotate(zipFile, keep)
+            val dRes = GoogleDriveClient(context, settings).uploadBackupAndRotate(zipFile, keep)
             if (dRes.isSuccess) {
                 driveOk = true
             } else {

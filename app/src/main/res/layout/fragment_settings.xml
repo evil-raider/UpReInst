@@ -788,12 +788,12 @@
             android:text="Нужно для плавающей кнопки «Пауза / Стоп» во время очередей"
             android:textSize="9.5sp" />
 
-        <!-- Google Drive OAuth 2.0 -->
+        <!-- Google Drive -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
-            android:text="Google Диск (OAuth 2.0 PKCE)"
+            android:text="Google Диск"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -804,24 +804,6 @@
             android:layout_marginTop="2dp"
             android:alpha="0.75"
             android:textSize="11.5sp" />
-
-        <com.google.android.material.textfield.TextInputLayout
-            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:hint="OAuth Client ID (...apps.googleusercontent.com)"
-            app:boxCornerRadiusTopStart="4dp"
-            app:boxCornerRadiusTopEnd="4dp"
-            app:boxCornerRadiusBottomStart="4dp"
-            app:boxCornerRadiusBottomEnd="4dp">
-
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/editDriveClientId"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textSize="12.5sp" />
-        </com.google.android.material.textfield.TextInputLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
