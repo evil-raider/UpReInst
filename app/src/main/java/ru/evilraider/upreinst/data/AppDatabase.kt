@@ -94,6 +94,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         val migV1012Done = getKvString("mig_v1012_gp_and_seeds") == "1"
         val migV1013Done = getKvString("mig_v1013_rules_and_fixes") == "1"
         val migV1025Done = getKvString("mig_v1025_cleanups") == "1"
+        val migV1026Done = getKvString("mig_v1026_fixes") == "1"
         val current = getAllRecordsInternal()
         val byPkgLower = current.filter { it.packageOrModuleId.isNotBlank() }
             .associateBy { it.packageOrModuleId.lowercase() }
@@ -334,6 +335,41 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
             }
         }
 
+        if (!migV1026Done) {
+            val working = current.filterNot { it.id in toDelete }.map { toUpsert[it.id] ?: it }
+            for (rec in working) {
+                var patched = rec
+                if (patched.packageOrModuleId.equals("ru.vk.store", ignoreCase = true)) {
+                    patched = patched.copy(
+                        customRule = null,
+                        latestVersion = if (patched.latestVersion == "8.0") "" else patched.latestVersion,
+                        latestAssetUrl = if (patched.latestVersion == "8.0") "" else patched.latestAssetUrl,
+                        needsManualReview = false,
+                        manualReason = "",
+                        lastError = ""
+                    )
+                }
+                if (patched.packageOrModuleId.equals("ru.dublgis.dgismobile", ignoreCase = true) &&
+                    patched.latestVersion == "170.31"
+                ) {
+                    patched = patched.copy(
+                        latestVersion = "",
+                        latestAssetUrl = "",
+                        hasAutoUpdateReady = false,
+                        needsManualReview = false,
+                        manualReason = ""
+                    )
+                }
+                if (patched.lastError.contains("HTTP 429", ignoreCase = true)) {
+                    patched = patched.copy(lastError = "")
+                }
+                if (patched != rec) {
+                    toUpsert[patched.id] = patched
+                    changed = true
+                }
+            }
+        }
+
         if (changed) {
             val db = writableDatabase
             db.beginTransaction()
@@ -365,6 +401,9 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         }
         if (!migV1025Done) {
             putKvString("mig_v1025_cleanups", "1")
+        }
+        if (!migV1026Done) {
+            putKvString("mig_v1026_fixes", "1")
         }
     }
 
@@ -446,14 +485,22 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
     fun getByPackageOrModuleId(pkg: String, entryType: EntryType? = null): AppRecord? {
         if (pkg.isBlank()) return null
         ensureWarmedUpLocked()
-        // Exact match first so SQLite uses idx_records_pkg
+        cachedRecords?.values?.let { values ->
+            values.firstOrNull {
+                it.packageOrModuleId == pkg && (entryType == null || it.entryType == entryType)
+            }?.let { return it }
+            values.firstOrNull {
+                it.packageOrModuleId.equals(pkg, ignoreCase = true) && (entryType == null || it.entryType == entryType)
+            }?.let { return it }
+            return null
+        }
+        // Fallback direct SQLite lookup if cache not populated yet
         readableDatabase.rawQuery("SELECT payload FROM records WHERE pkg = ?", arrayOf(pkg)).use { c ->
             while (c.moveToNext()) {
                 val rec = runCatching { AppRecord.fromJson(JSONObject(c.getString(0))) }.getOrNull() ?: continue
                 if (entryType == null || rec.entryType == entryType) return rec
             }
         }
-        // Fallback case-insensitive lookup
         readableDatabase.rawQuery("SELECT payload FROM records WHERE LOWER(pkg) = LOWER(?)", arrayOf(pkg)).use { c ->
             while (c.moveToNext()) {
                 val rec = runCatching { AppRecord.fromJson(JSONObject(c.getString(0))) }.getOrNull() ?: continue

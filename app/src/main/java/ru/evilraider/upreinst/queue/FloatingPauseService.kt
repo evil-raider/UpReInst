@@ -43,7 +43,7 @@ class FloatingPauseService : Service() {
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         } else 0
-        val state = app.db.getQueueState()
+        val state = app.db.queueFlow.value
         if (!state.active) {
             val placeholder = NotificationCompat.Builder(this, Notifier.CH_QUEUE)
                 .setSmallIcon(R.drawable.ic_notification)
@@ -60,7 +60,7 @@ class FloatingPauseService : Service() {
         val total = state.itemIds.size
         val title = if (state.paused) "Конвейер на паузе ($idx/$total)" else "Конвейер: $idx/$total"
         val currentName = state.currentItemId?.let { id ->
-            app.db.getById(id)?.displayName
+            app.db.recordsFlow.value.firstOrNull { it.id == id }?.displayName
         }.orEmpty()
 
         val openPi = PendingIntent.getActivity(

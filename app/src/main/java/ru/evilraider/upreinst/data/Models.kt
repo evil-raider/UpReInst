@@ -100,6 +100,7 @@ data class AppRecord(
     val installedVersion: String = "",
     val installedVersionCode: Long = 0L,
     val installedUpdatedAtEpochMs: Long = 0L,
+    val installedReleaseTag: String = "",
     val latestVersion: String = "",
     val latestAssetUrl: String = "",
     val latestPostUrl: String = "",
@@ -193,12 +194,29 @@ data class AppRecord(
     }
 
     fun upstreamCompareUrl(): String {
-        if (upstreamRepo.isBlank()) return ""
+        val raw = upstreamRepo.trim()
+        if (raw.isBlank()) return ""
+        if (raw.startsWith("play:", ignoreCase = true)) {
+            val pkg = raw.substringAfter(":").trim()
+            return if (pkg.isNotBlank()) "https://play.google.com/store/apps/details?id=$pkg" else ""
+        }
+        if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
+            val ghSlug = ru.evilraider.upreinst.net.SourceClients.extractGitHubOwnerRepo(raw)
+            if (ghSlug != null) {
+                val upVer = latestUpstreamVersion
+                return if (upVer.isNotBlank()) {
+                    "https://github.com/$ghSlug/releases/tag/$upVer"
+                } else {
+                    "https://github.com/$ghSlug/releases"
+                }
+            }
+            return raw
+        }
         val upVer = latestUpstreamVersion
         return if (upVer.isNotBlank()) {
-            "https://github.com/$upstreamRepo/releases/tag/$upVer"
+            "https://github.com/$raw/releases/tag/$upVer"
         } else {
-            "https://github.com/$upstreamRepo/releases"
+            "https://github.com/$raw/releases"
         }
     }
 
@@ -347,6 +365,7 @@ data class AppRecord(
         put("installedVersion", installedVersion)
         put("installedVersionCode", installedVersionCode)
         put("installedUpdatedAtEpochMs", installedUpdatedAtEpochMs)
+        if (installedReleaseTag.isNotBlank()) put("installedReleaseTag", installedReleaseTag)
         put("latestVersion", latestVersion)
         put("latestAssetUrl", latestAssetUrl)
         put("latestPostUrl", latestPostUrl)
@@ -429,6 +448,7 @@ data class AppRecord(
                 installedVersion = obj.optString("installedVersion"),
                 installedVersionCode = obj.optLong("installedVersionCode", 0L),
                 installedUpdatedAtEpochMs = obj.optLong("installedUpdatedAtEpochMs", 0L),
+                installedReleaseTag = obj.optString("installedReleaseTag"),
                 latestVersion = obj.optString("latestVersion"),
                 latestAssetUrl = obj.optString("latestAssetUrl"),
                 latestPostUrl = obj.optString("latestPostUrl"),

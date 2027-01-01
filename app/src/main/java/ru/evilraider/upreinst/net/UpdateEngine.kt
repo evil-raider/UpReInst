@@ -51,8 +51,10 @@ class UpdateEngine(
         var updated = record.copy(lastCheckedAtEpochMs = now)
         var forkPublishedAt = ""
 
+        val isRuStoreSelf = record.sourceType == SourceType.RUSTORE &&
+            record.packageOrModuleId.equals("ru.vk.store", ignoreCase = true)
         val treeRefGlobal = SourceClients.extractGitHubTreeRef(record.effectiveOpenUrl())
-        val activeHtmlRule = if (treeRefGlobal == null) {
+        val activeHtmlRule = if (treeRefGlobal == null && !isRuStoreSelf) {
             record.customRule?.takeIf {
                 it.enabled && it.hasHtmlSelectors() && record.sourceType != SourceType.FOUR_PDA
             }
@@ -77,7 +79,8 @@ class UpdateEngine(
                                     installedVersion = record.installedVersion,
                                     releaseEpochMs = record.lastReleaseEpochMs,
                                     installedUpdatedAtEpochMs = record.installedUpdatedAtEpochMs,
-                                    installedVersionCode = record.installedVersionCode
+                                    installedVersionCode = record.installedVersionCode,
+                                    installedReleaseTag = record.installedReleaseTag
                                 )
                             )
                         val autoReady = isNewer && dl.isNotBlank() && record.updatePolicy == UpdatePolicy.AUTO
@@ -118,7 +121,8 @@ class UpdateEngine(
                         installedVersion = record.installedVersion,
                         releaseEpochMs = relEpoch,
                         installedUpdatedAtEpochMs = record.installedUpdatedAtEpochMs,
-                        installedVersionCode = record.installedVersionCode
+                        installedVersionCode = record.installedVersionCode,
+                        installedReleaseTag = record.installedReleaseTag
                     )
                 val autoReady = isNewer && rel.assetUrl.isNotBlank() && record.updatePolicy == UpdatePolicy.AUTO
                 updated = updated.copy(
@@ -177,7 +181,8 @@ class UpdateEngine(
                                 installedVersion = record.installedVersion,
                                 releaseEpochMs = relEpoch,
                                 installedUpdatedAtEpochMs = record.installedUpdatedAtEpochMs,
-                                installedVersionCode = record.installedVersionCode
+                                installedVersionCode = record.installedVersionCode,
+                                installedReleaseTag = record.installedReleaseTag
                             )
                         val filterMissing = isNewer && record.orderedSearchPatterns().isNotEmpty() && rel.assetUrl.isBlank()
                         val autoAssetMissing = isNewer && rel.assetUrl.isBlank() && record.updatePolicy == UpdatePolicy.AUTO
@@ -235,7 +240,8 @@ class UpdateEngine(
                                 installedVersion = record.installedVersion,
                                 releaseEpochMs = relEpoch,
                                 installedUpdatedAtEpochMs = record.installedUpdatedAtEpochMs,
-                                installedVersionCode = record.installedVersionCode
+                                installedVersionCode = record.installedVersionCode,
+                                installedReleaseTag = record.installedReleaseTag
                             )
                         val assetMissing = isNewer && rel.assetUrl.isBlank()
                         val autoReady = isNewer && rel.assetUrl.isNotBlank() &&
@@ -276,7 +282,8 @@ class UpdateEngine(
                                 installedVersion = record.installedVersion,
                                 releaseEpochMs = info.updatedAtEpochMs,
                                 installedUpdatedAtEpochMs = record.installedUpdatedAtEpochMs,
-                                installedVersionCode = record.installedVersionCode
+                                installedVersionCode = record.installedVersionCode,
+                                installedReleaseTag = record.installedReleaseTag
                             )
                         var dlUrl = info.directApkUrl
                         var dlTried = info.directApkUrl.isNotBlank()
@@ -332,7 +339,8 @@ class UpdateEngine(
                                 candidateVersion = foundVer,
                                 installedVersion = record.installedVersion,
                                 installedUpdatedAtEpochMs = record.installedUpdatedAtEpochMs,
-                                installedVersionCode = record.installedVersionCode
+                                installedVersionCode = record.installedVersionCode,
+                                installedReleaseTag = record.installedReleaseTag
                             )
                         )
                     val isAutoReady = !res.requiresManual && isNewer && !res.downloadUrl.isNullOrBlank() &&
@@ -404,7 +412,8 @@ class UpdateEngine(
                             candidateVersion = match.version,
                             installedVersion = record.installedVersion,
                             installedUpdatedAtEpochMs = record.installedUpdatedAtEpochMs,
-                            installedVersionCode = record.installedVersionCode
+                            installedVersionCode = record.installedVersionCode,
+                            installedReleaseTag = record.installedReleaseTag
                         )
                     updated = updated.copy(
                         latestVersion = match.version.ifBlank { updated.latestVersion },
@@ -569,19 +578,29 @@ class UpdateEngine(
         return updated
     }
 
-    fun checkAll(onProgress: ((done: Int, total: Int) -> Unit)? = null): List<AppRecord> {
+    fun checkAll(onProgress: ((done: Int, total: Int) -> Unit)? = null): List<AppRecord> = withCycleLock {
         val all = db.getAllRecords()
         val checkable = all.filter { needsNetworkCheck(it) }
         val skipped = all.filterNot { needsNetworkCheck(it) }
         val updatedResults = checkBatch(checkable, onProgress)
-        val autoCnt = updatedResults.count { it.hasAutoUpdateReady }
+        val readyList = updatedResults.filter { it.hasAutoUpdateReady }
         val manualCnt = updatedResults.count { it.needsManualReview && it.lastError.isBlank() }
-        val errCnt = updatedResults.count { it.lastError.isNotBlank() }
+        val errList = updatedResults.filter { it.lastError.isNotBlank() }
         AppLog.log(
             "CheckAll",
-            "checked=${checkable.size} skipped=${skipped.size} auto=$autoCnt manual=$manualCnt err=$errCnt"
+            "checked=${checkable.size} skipped=${skipped.size} auto=${readyList.size} manual=$manualCnt err=${errList.size}"
         )
-        return updatedResults + skipped
+        if (readyList.isNotEmpty()) {
+            val preview = readyList.take(4).joinToString(", ") { "${it.displayName} ${it.latestVersion}".trim() }
+            val more = if (readyList.size > 4) " и ещё ${readyList.size - 4}" else ""
+            ru.evilraider.upreinst.util.OperationStatusManager.appendLine("↑ Доступны обновления: $preview$more")
+        }
+        if (errList.isNotEmpty()) {
+            val preview = errList.take(3).joinToString(", ") { it.displayName }
+            val more = if (errList.size > 3) " и ещё ${errList.size - 3}" else ""
+            ru.evilraider.upreinst.util.OperationStatusManager.appendLine("✕ Ошибки проверки (${errList.size}): $preview$more")
+        }
+        updatedResults + skipped
     }
 
     private fun checkBatch(
@@ -717,17 +736,17 @@ class UpdateEngine(
     fun runFullCycleForRecord(
         record: AppRecord,
         onProgress: ((step: String) -> Unit)? = null
-    ): FullCycleResult {
+    ): FullCycleResult = withCycleLock {
         val reason = canRunFullCycleReason(record)
         if (reason != null) {
-            return FullCycleResult(record, success = false, installed = false, message = reason)
+            return@withCycleLock FullCycleResult(record, success = false, installed = false, message = reason)
         }
         onProgress?.invoke("Синхронизация: ${record.displayName}…")
         val synced = DeviceSyncManager(context, db).refreshSingleRecord(record)
         onProgress?.invoke("Проверка версии: ${record.displayName}…")
         val checked = checkRecord(synced, persist = true)
         if (checked.lastError.isNotBlank()) {
-            return FullCycleResult(checked, success = false, installed = false, message = checked.lastError)
+            return@withCycleLock FullCycleResult(checked, success = false, installed = false, message = checked.lastError)
         }
 
         val canAutoInstall = checked.supportsRootAutoInstall() && checked.updatePolicy != UpdatePolicy.STORE_AUTO
@@ -743,7 +762,8 @@ class UpdateEngine(
                     installedVersion = checked.installedVersion,
                     releaseEpochMs = checked.lastReleaseEpochMs,
                     installedUpdatedAtEpochMs = checked.installedUpdatedAtEpochMs,
-                    installedVersionCode = checked.installedVersionCode
+                    installedVersionCode = checked.installedVersionCode,
+                    installedReleaseTag = checked.installedReleaseTag
                 ))
 
         val cachedCands = if (checked.sourceType == SourceType.FOUR_PDA) {
@@ -753,7 +773,7 @@ class UpdateEngine(
         if (canAutoInstall && hasFile && needsInstall) {
             onProgress?.invoke("Скачивание и установка: ${record.displayName}…")
             val res = installRecordViaRoot(checked)
-            return if (res.isSuccess) {
+            return@withCycleLock if (res.isSuccess) {
                 val installedRec = DeviceSyncManager(context, db).refreshSingleRecord(res.getOrThrow())
                 val ver = installedRec.installedVersion.ifBlank { installedRec.latestVersion }
                 FullCycleResult(
@@ -785,11 +805,11 @@ class UpdateEngine(
                 else ->
                     "Обновления не найдены (источник требует ручной проверки)"
             }
-            return FullCycleResult(checked, success = true, installed = false, message = msg, fourPdaCandidates = cachedCands)
+            return@withCycleLock FullCycleResult(checked, success = true, installed = false, message = msg, fourPdaCandidates = cachedCands)
         }
 
         if (checked.upstreamUpdateAvailable && checked.latestUpstreamVersion.isNotBlank()) {
-            return FullCycleResult(
+            return@withCycleLock FullCycleResult(
                 checked,
                 success = true,
                 installed = false,
@@ -798,7 +818,7 @@ class UpdateEngine(
         }
 
         val ver = checked.installedVersion.ifBlank { checked.latestVersion }.ifBlank { "актуальная" }
-        return FullCycleResult(checked, success = true, installed = false, message = "Уже актуально ($ver)", fourPdaCandidates = cachedCands)
+        FullCycleResult(checked, success = true, installed = false, message = "Уже актуально ($ver)", fourPdaCandidates = cachedCands)
     }
 
     private fun downloadAndBundleArchive(
@@ -988,6 +1008,7 @@ class UpdateEngine(
                         val authorLabel = overrideAuthor.ifBlank { "другой мододел" }
                         val reason = "Другой мододел ($authorLabel, ${targetVer.ifBlank { "?" }}) — подпись отличается, отложено до след. цикла"
                         AppLog.warn("SigCheck", "${current.displayName}: $reason")
+                        ru.evilraider.upreinst.util.OperationStatusManager.appendLine("⚠ ${current.displayName}: другая подпись ($authorLabel), отложено")
                         db.upsert(
                             current.copy(
                                 installedCertSha256 = installedCert,
@@ -1037,7 +1058,19 @@ class UpdateEngine(
                     val fbFile = File(downloadDir, "${current.id.replace(Regex("[^a-zA-Z0-9_]"), "_")}_nosplit.zip")
                     val fbDl = downloadAndBundleArchive(fallbackUrls, fbFile, isKsuMod = false)
                     if (fbDl.isSuccess) {
-                        installRes = RootShell.installApkOrSplitArchive(fbFile)
+                        val fbMeta = ApkInspector.inspectApkOrArchive(context.packageManager, fbFile)
+                        if (fbMeta != null &&
+                            current.packageOrModuleId.isNotBlank() &&
+                            fbMeta.packageName.isNotBlank() &&
+                            !fbMeta.packageName.equals(current.packageOrModuleId, ignoreCase = true)
+                        ) {
+                            installRes = Result.failure(
+                                IllegalStateException("Скачан другой пакет: ${fbMeta.packageName} (ожидался ${current.packageOrModuleId})")
+                            )
+                        } else {
+                            if (fbMeta != null && fbMeta.certSha256.isNotBlank()) inspectedCert = fbMeta.certSha256
+                            installRes = RootShell.installApkOrSplitArchive(fbFile)
+                        }
                     }
                     runCatching { fbFile.delete() }
                 }
@@ -1047,6 +1080,7 @@ class UpdateEngine(
         return installRes.map {
             val baseOk = current.copy(
                 installedVersion = if (isKsuMod) targetVer.ifBlank { current.installedVersion } else current.installedVersion,
+                installedReleaseTag = targetVer.ifBlank { current.installedReleaseTag },
                 installedCertSha256 = inspectedCert.ifBlank { current.installedCertSha256 },
                 preferredModder = overrideAuthor.ifBlank { current.preferredModder },
                 pendingAltModVersion = "",
@@ -1064,9 +1098,16 @@ class UpdateEngine(
             val refreshed = if (!isKsuMod && current.packageOrModuleId.isNotBlank()) {
                 DeviceSyncManager(context, db).refreshSingleRecord(baseOk)
             } else baseOk
+            val verLabel = targetVer.ifBlank { refreshed.installedVersion }
+            ru.evilraider.upreinst.util.OperationStatusManager.appendLine(
+                "✓ Установлено: ${current.displayName}" + if (verLabel.isNotBlank()) " $verLabel" else ""
+            )
             refreshed
         }.onFailure { err ->
             db.upsert(current.copy(lastError = err.message.orEmpty()))
+            ru.evilraider.upreinst.util.OperationStatusManager.appendLine(
+                "✕ Ошибка установки ${current.displayName}: ${err.message.orEmpty().take(90)}"
+            )
         }
     }
 

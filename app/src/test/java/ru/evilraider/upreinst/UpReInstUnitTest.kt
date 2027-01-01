@@ -1444,4 +1444,68 @@ class UpReInstUnitTest {
         assertFalse(ru.evilraider.upreinst.root.RootShell.isPlayAutoUpdateDisabledFlag("auto_update", 1))
         assertTrue(ru.evilraider.upreinst.root.RootShell.isPlayAutoUpdateDisabledFlag("auto_update", 2))
     }
+
+    @Test
+    fun auditV1026Regressions() {
+        // 1) File sizes like "170.31 МБ" or "42.5 MB" must never be extracted as app versions
+        assertEquals(null, VersionComparator.extractFirstVersion("2GIS_Mod5.apk (170.31 МБ)"))
+        assertEquals("7.31.0", VersionComparator.extractFirstVersion("Размер 170.31 МБ • Версия 7.31.0"))
+        assertEquals(null, VersionComparator.extractFirstVersion("Скачать 42.5 MB"))
+
+        // 2) Mod suffix on GitHub tag ("v2.11.7-mod.14") vs APK versionName ("2.11.7") uses timestamp tie-break
+        val installedAt = 1_800_000_000_000L
+        assertFalse(
+            VersionComparator.isReleaseNewer(
+                candidateVersion = "v2.11.7-mod.14",
+                installedVersion = "2.11.7",
+                releaseEpochMs = installedAt - 3_600_000L,
+                installedUpdatedAtEpochMs = installedAt
+            )
+        )
+        assertTrue(
+            VersionComparator.isReleaseNewer(
+                candidateVersion = "v2.11.7-mod.15",
+                installedVersion = "2.11.7",
+                releaseEpochMs = installedAt + 3_600_000L,
+                installedUpdatedAtEpochMs = installedAt
+            )
+        )
+
+        // 3) Hardcoded manifest versionName ("1.0") vs GitHub tag ("v1.0.17") stopped via installedReleaseTag
+        assertFalse(
+            VersionComparator.isReleaseNewer(
+                candidateVersion = "v1.0.17",
+                installedVersion = "1.0",
+                installedReleaseTag = "v1.0.17"
+            )
+        )
+        assertTrue(
+            VersionComparator.isReleaseNewer(
+                candidateVersion = "v1.0.18",
+                installedVersion = "1.0",
+                installedReleaseTag = "v1.0.17"
+            )
+        )
+
+        // 4) RuleEngine with explicit versionRegex must not hallucinate "8.0" from "Android 8.0" when regex has no match
+        val rule = ru.evilraider.upreinst.data.ParserRule(
+            versionRegex = """RuStore-mobile-([0-9]+(?:\.[0-9]+)+)\.apk""",
+            downloadUrlRegex = """(https://static\.rustore\.ru/[^"'\s]+RuStore-mobile-[0-9.]+\.apk)"""
+        )
+        val res = ru.evilraider.upreinst.data.RuleEngine.applyHtmlRule(
+            "<html><body>Требуется Android 8.0 и выше</body></html>",
+            "https://www.rustore.ru/instruction",
+            rule
+        )
+        assertEquals(null, res.version)
+        assertEquals(null, res.downloadUrl)
+
+        // 5) AppRecord.upstreamCompareUrl handles play:, full GitHub URL, and direct HTTP URL
+        val playUp = AppRecord("u1", "ReadEra", upstreamRepo = "play:org.readera", latestUpstreamVersion = "Dec 1, 2026")
+        assertEquals("https://play.google.com/store/apps/details?id=org.readera", playUp.upstreamCompareUrl())
+        val httpUp = AppRecord("u2", "Direct", upstreamRepo = "https://example.com/app.apk")
+        assertEquals("https://example.com/app.apk", httpUp.upstreamCompareUrl())
+        val ghUp = AppRecord("u3", "Fork", upstreamRepo = "FossifyOrg/Gallery", latestUpstreamVersion = "1.4.0")
+        assertEquals("https://github.com/FossifyOrg/Gallery/releases/tag/1.4.0", ghUp.upstreamCompareUrl())
+    }
 }

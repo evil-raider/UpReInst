@@ -35,6 +35,7 @@ class UpReInstApp : Application() {
     private val packageReceiver = ru.evilraider.upreinst.receiver.PackageEventReceiver()
     private var startedActivityCount = 0
     private var isChangingConfigurations = false
+    private var warmUpJob: kotlinx.coroutines.Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -47,7 +48,7 @@ class UpReInstApp : Application() {
         registerPackageReceiver()
         registerForegroundTracker()
         WorkScheduler.scheduleAll(this, settings)
-        appScope.launch {
+        warmUpJob = appScope.launch {
             db.warmUp(settings)
         }
     }
@@ -83,6 +84,7 @@ class UpReInstApp : Application() {
 
         OperationStatusManager.lastAutoRefreshAtMs = now
         appScope.launch {
+            warmUpJob?.join()
             OperationStatusManager.runOperation(
                 context = this@UpReInstApp,
                 opKey = "auto_open_refresh",
@@ -91,22 +93,24 @@ class UpReInstApp : Application() {
                 showNotification = true,
                 acquireWakeLock = false
             ) { reporter ->
-                reporter.update("Проверка Root и синхронизация…")
-                RootShell.isRootAvailable(useCache = false)
-                val sync = DeviceSyncManager(this@UpReInstApp, db).syncAll()
-                reporter.log("Синхронизация: +${sync.addedApps}, обн. ${sync.updatedApps}, KSU ${sync.syncedModules}")
-                val all = UpdateEngine(this@UpReInstApp, db, settings).checkAll { done, total ->
-                    reporter.update("Проверка версий: $done / $total…", done, total)
+                UpdateEngine.withCycleLock {
+                    reporter.update("Проверка Root и синхронизация…")
+                    RootShell.isRootAvailable(useCache = false)
+                    val sync = DeviceSyncManager(this@UpReInstApp, db).syncAll()
+                    reporter.log("Синхронизация: +${sync.addedApps} новых, ${sync.updatedApps} обн., KSU ${sync.syncedModules}")
+                    val all = UpdateEngine(this@UpReInstApp, db, settings).checkAll { done, total ->
+                        reporter.update("Проверка версий: $done / $total…", done, total)
+                    }
+                    val active = all.filterNot { it.isExcluded }
+                    val ready = active.count { it.hasAutoUpdateReady }
+                    val manual = active.count { it.shouldAppearInManualQueue() && it.lastError.isBlank() }
+                    val errs = active.count { it.lastError.isNotBlank() }
+                    OperationStatusManager.lastAutoRefreshAtMs = System.currentTimeMillis()
+                    OperationOutcome(
+                        headline = "Проверено: ${all.size} • Обнова: $ready • Проверь: $manual • Сбоев: $errs",
+                        hasError = errs > 0
+                    )
                 }
-                val active = all.filterNot { it.isExcluded }
-                val ready = active.count { it.hasAutoUpdateReady }
-                val manual = active.count { it.shouldAppearInManualQueue() && it.lastError.isBlank() }
-                val errs = active.count { it.lastError.isNotBlank() }
-                OperationStatusManager.lastAutoRefreshAtMs = System.currentTimeMillis()
-                OperationOutcome(
-                    headline = "Проверено: ${all.size} • Обнова: $ready • Проверь: $manual • Сбоев: $errs",
-                    hasError = errs > 0
-                )
             }
         }
     }

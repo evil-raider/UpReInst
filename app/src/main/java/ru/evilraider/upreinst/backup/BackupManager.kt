@@ -144,6 +144,12 @@ class BackupManager(
         var lawndeskStatus = "не восстанавливался"
 
         ZipFile(zipFile).use { zf ->
+            val manifestLauncherPkg = zf.getEntry("manifest.json")?.let { me ->
+                runCatching {
+                    JSONObject(zf.getInputStream(me).bufferedReader().use { it.readText() })
+                        .optString("launcherPackage").trim()
+                }.getOrNull()
+            }.orEmpty()
             val recordsEntry = zf.getEntry("records.json")
                 ?: throw IllegalStateException("В архиве отсутствует records.json")
             val recordsText = zf.getInputStream(recordsEntry).bufferedReader().use { it.readText() }
@@ -160,7 +166,9 @@ class BackupManager(
             }
             restoredRules = db.getAllRecords().count { it.customRule != null }
 
+            var hadSettings = false
             zf.getEntry("settings.json")?.let { se ->
+                hadSettings = true
                 val settingsText = zf.getInputStream(se).bufferedReader().use { it.readText() }
                 settings.importFromJson(JSONObject(settingsText))
                 AppLog.detailedEnabled = settings.detailedLoggingEnabled
@@ -168,6 +176,11 @@ class BackupManager(
             }
 
             if (restoreLawndesk) {
+                val targetLauncherPkg = if (hadSettings) {
+                    settings.launcherPackage
+                } else {
+                    manifestLauncherPkg.ifBlank { settings.launcherPackage }
+                }
                 val lEntry = zf.getEntry("lawndesk.tar.gz")
                 if (lEntry != null) {
                     val tmpTar = File(context.cacheDir, "restore_lawndesk_${System.currentTimeMillis()}.tar.gz")
@@ -175,9 +188,9 @@ class BackupManager(
                         zf.getInputStream(lEntry).use { input ->
                             tmpTar.outputStream().use { out -> input.copyTo(out) }
                         }
-                        val res = RootShell.restoreLauncherData(settings.launcherPackage, tmpTar)
+                        val res = RootShell.restoreLauncherData(targetLauncherPkg, tmpTar)
                         lawndeskStatus = if (res.isSuccess) {
-                            "восстановлен (${settings.launcherPackage})"
+                            "восстановлен ($targetLauncherPkg)"
                         } else {
                             "ошибка: ${res.exceptionOrNull()?.message}"
                         }

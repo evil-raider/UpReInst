@@ -80,6 +80,7 @@ object FourPdaParser {
         """(?i)(?:\bmod(?:ded|s)?\b|модификац|(?<![а-яё])мод(?![а-яё])|\bpro\b|\bpaid\b|\bpremium\b|\bunlocked\b|\bplus\b|\bfull\b|\bpatched\b|\badfree\b|no\s*ads|без\s+рекламы|\brepack\b)"""
     )
     private val BETA_ALPHA_DEBUG_REGEX = Regex("""(?i)(?:\bbeta\b|\balpha\b|\bdebug\b|\bnightly\b|_beta|-beta|\bunsigned\b)""")
+    private val CLONE_REGEX = Regex("""(?i)(?:\bclon(?:e)?\b|[-_.]clon(?:e)?\b|(?<![а-яё])клон(?![а-яё]))""")
     private val MAX_API_REGEX = Regex("""(?i)max\s*api\s*(\d{2})""")
     private val ARM64_REGEX = Regex("""(?i)(arm64[-_]?v8a|arm64|arm[-_]?v8a?|aarch64|v8a|\barm8\b)""")
     private val ARM32_REGEX = Regex("""(?i)(armeabi[-_]?v7a|armeabi|arm[-_]?v7a?|v7a|arm32|\barm7a?\b)""")
@@ -274,6 +275,12 @@ object FourPdaParser {
         return dedupCandidates(candidates)
     }
 
+    fun extractHeaderPostId(topicHtml: String): Long {
+        val clean = stripNonContent(topicHtml)
+        val first = clean.split(POST_SPLIT_REGEX).drop(1).firstOrNull() ?: return 0L
+        return DATA_POST_REGEX.find(first)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+    }
+
     fun parsePagePostsCandidates(
         pageHtml: String,
         topicId: String,
@@ -283,15 +290,17 @@ object FourPdaParser {
         installedVersion: String = "",
         requireModKeywords: Boolean = false,
         deviceSdk: Int = 34,
-        expectedPackage: String = ""
+        expectedPackage: String = "",
+        headerPostId: Long = 0L
     ): List<FourPdaCandidate> {
         val clean = stripNonContent(pageHtml)
         val chunks = clean.split(POST_SPLIT_REGEX).drop(1)
         if (chunks.isEmpty()) return emptyList()
 
-        // Skip first chunk only when it is the pinned header post (st > 0 shows header as chunk 0, or on page 1 header is chunk 0)
-        val hasMultiple = chunks.size >= 2
-        val postChunks = if (hasMultiple) chunks.drop(1) else chunks
+        // Skip first chunk only when it is the pinned header post (matches headerPostId, or fallback when headerPostId unknown and >= 2 chunks)
+        val firstPid = DATA_POST_REGEX.find(chunks.first())?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+        val dropFirst = chunks.size >= 2 && (headerPostId == 0L || firstPid == headerPostId)
+        val postChunks = if (dropFirst) chunks.drop(1) else chunks
         val candidates = mutableListOf<FourPdaCandidate>()
 
         // Reverse order: newest posts first
@@ -574,10 +583,9 @@ object FourPdaParser {
         if (!wantsBeta && BETA_ALPHA_DEBUG_REGEX.containsMatchIn("$fileName $text".take(120))) {
             score -= 40
         }
-        val cloneRx = Regex("""(?i)(?:\bclon(?:e)?\b|[-_.]clon(?:e)?\b|(?<![а-яё])клон(?![а-яё]))""")
-        val wantsClone = activePatterns.any { cloneRx.containsMatchIn(it) } ||
-            cloneRx.containsMatchIn(installedVersion)
-        if (!wantsClone && cloneRx.containsMatchIn("$fileName $text".take(160))) {
+        val wantsClone = activePatterns.any { CLONE_REGEX.containsMatchIn(it) } ||
+            CLONE_REGEX.containsMatchIn(installedVersion)
+        if (!wantsClone && CLONE_REGEX.containsMatchIn("$fileName $text".take(160))) {
             score -= 90
         }
 

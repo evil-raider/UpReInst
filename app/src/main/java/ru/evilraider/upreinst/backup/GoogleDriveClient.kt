@@ -295,38 +295,54 @@ class GoogleDriveClient(
         var retried = false
         while (true) {
             val q = URLEncoder.encode("'$folderId' in parents and trashed = false", "UTF-8")
-            val pair = executeAuthed(
-                buildRequest = { token ->
-                    Request.Builder()
-                        .url("https://www.googleapis.com/drive/v3/files?q=$q&pageSize=100&orderBy=createdTime%20desc&fields=files(id,name,createdTime,size)")
-                        .header("Authorization", "Bearer $token")
-                        .build()
-                },
-                handleResponse = { resp -> resp.code to resp.body?.string().orEmpty() }
-            )
-            if (pair.first == 404 && !retried) {
-                retried = true
-                settings.driveFolderId = ""
-                folderId = ensureBackupFolder(ignoreCache = true)
-                continue
-            }
-            if (pair.first !in 200..299) {
-                throw IllegalStateException("Drive list error HTTP ${pair.first}")
-            }
-            val arr = JSONObject(pair.second).optJSONArray("files") ?: return@runCatching emptyList()
-            return@runCatching buildList {
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    add(
-                        DriveBackupFile(
-                            id = o.getString("id"),
-                            name = o.optString("name"),
-                            createdTime = o.optString("createdTime"),
-                            sizeBytes = o.optString("size").toLongOrNull() ?: 0L
-                        )
-                    )
+            val collected = mutableListOf<DriveBackupFile>()
+            var pageToken = ""
+            var pages = 0
+            var folderMissing = false
+            while (pages < 5) {
+                pages++
+                val tokenParam = if (pageToken.isNotBlank()) {
+                    "&pageToken=${URLEncoder.encode(pageToken, "UTF-8")}"
+                } else ""
+                val pair = executeAuthed(
+                    buildRequest = { token ->
+                        Request.Builder()
+                            .url("https://www.googleapis.com/drive/v3/files?q=$q&pageSize=100&orderBy=createdTime%20desc&fields=nextPageToken,files(id,name,createdTime,size)$tokenParam")
+                            .header("Authorization", "Bearer $token")
+                            .build()
+                    },
+                    handleResponse = { resp -> resp.code to resp.body?.string().orEmpty() }
+                )
+                if (pair.first == 404 && !retried && pages == 1) {
+                    retried = true
+                    settings.driveFolderId = ""
+                    folderId = ensureBackupFolder(ignoreCache = true)
+                    folderMissing = true
+                    break
                 }
+                if (pair.first !in 200..299) {
+                    throw IllegalStateException("Drive list error HTTP ${pair.first}")
+                }
+                val rootObj = JSONObject(pair.second)
+                val arr = rootObj.optJSONArray("files")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        collected.add(
+                            DriveBackupFile(
+                                id = o.getString("id"),
+                                name = o.optString("name"),
+                                createdTime = o.optString("createdTime"),
+                                sizeBytes = o.optString("size").toLongOrNull() ?: 0L
+                            )
+                        )
+                    }
+                }
+                pageToken = rootObj.optString("nextPageToken").trim()
+                if (pageToken.isBlank()) break
             }
+            if (folderMissing) continue
+            return@runCatching collected
         }
         @Suppress("UNREACHABLE_CODE")
         emptyList()

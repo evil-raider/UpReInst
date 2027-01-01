@@ -173,9 +173,6 @@ class AppsFragment : Fragment() {
                         )
                     }
                     checkRootAsync()
-                    if (outcome.hasError) {
-                        ru.evilraider.upreinst.util.OperationStatusManager.postInfo(outcome.headline, isError = true)
-                    }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -206,13 +203,6 @@ class AppsFragment : Fragment() {
         }
 
         checkRootAsync()
-        if (app.db.recordsFlow.value.none { it.installState == InstallState.INSTALLED }) {
-            viewLifecycleOwner.lifecycleScope.launch {
-                withContext(Dispatchers.IO) {
-                    runCatching { DeviceSyncManager(app, app.db).syncAll() }
-                }
-            }
-        }
     }
 
     private fun chipColorsFor(filter: ListFilter): Pair<Int, Int> {

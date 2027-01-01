@@ -138,13 +138,17 @@ class DeviceSyncManager(
                     (certSha.isNotBlank() && existing.installedCertSha256 != certSha)
 
                 if (changed) {
+                    val pkgBinaryChanged = existing.installedVersionCode != verCode ||
+                        existing.installedUpdatedAtEpochMs != pkgLastUpdateMs
+                    val nextReleaseTag = if (pkgBinaryChanged) "" else existing.installedReleaseTag
                     val caughtUp = existing.latestVersion.isNotBlank() &&
                         !ru.evilraider.upreinst.util.VersionComparator.isReleaseNewer(
                             candidateVersion = existing.latestVersion,
                             installedVersion = verName,
                             releaseEpochMs = existing.lastReleaseEpochMs,
                             installedUpdatedAtEpochMs = pkgLastUpdateMs,
-                            installedVersionCode = verCode
+                            installedVersionCode = verCode,
+                            installedReleaseTag = nextReleaseTag
                         )
                     val clearManual = existing.isExcluded || resolvedUnknown ||
                         (caughtUp && !existing.upstreamUpdateAvailable && !nextPlayAutoOff && existing.lastError.isBlank())
@@ -154,6 +158,7 @@ class DeviceSyncManager(
                         installedVersion = verName,
                         installedVersionCode = verCode,
                         installedUpdatedAtEpochMs = pkgLastUpdateMs,
+                        installedReleaseTag = nextReleaseTag,
                         installedCertSha256 = certSha.ifBlank { existing.installedCertSha256 },
                         installState = InstallState.INSTALLED,
                         sourceType = upgradedSource,
@@ -210,11 +215,37 @@ class DeviceSyncManager(
             if (info != null) {
                 val verName = info.versionName.orEmpty()
                 val verCode = getVersionCode(info)
-                if (existing.installState != InstallState.INSTALLED || existing.installedVersion != verName) {
+                val pkgLastUpdateMs = info.lastUpdateTime
+                val pkgBinaryChanged = existing.installedVersionCode != verCode ||
+                    existing.installedUpdatedAtEpochMs != pkgLastUpdateMs
+                val certSha = if (existing.installedCertSha256.isBlank() || pkgBinaryChanged) {
+                    ApkInspector.getInstalledCertSha256(pm, pkg)
+                } else existing.installedCertSha256
+                if (existing.installState != InstallState.INSTALLED ||
+                    existing.installedVersion != verName ||
+                    pkgBinaryChanged ||
+                    (certSha.isNotBlank() && existing.installedCertSha256 != certSha)
+                ) {
+                    val nextReleaseTag = if (pkgBinaryChanged) "" else existing.installedReleaseTag
+                    val caughtUp = existing.latestVersion.isNotBlank() &&
+                        !ru.evilraider.upreinst.util.VersionComparator.isReleaseNewer(
+                            candidateVersion = existing.latestVersion,
+                            installedVersion = verName,
+                            releaseEpochMs = existing.lastReleaseEpochMs,
+                            installedUpdatedAtEpochMs = pkgLastUpdateMs,
+                            installedVersionCode = verCode,
+                            installedReleaseTag = nextReleaseTag
+                        )
                     val rec = existing.copy(
                         installedVersion = verName,
                         installedVersionCode = verCode,
+                        installedUpdatedAtEpochMs = pkgLastUpdateMs,
+                        installedReleaseTag = nextReleaseTag,
+                        installedCertSha256 = certSha.ifBlank { existing.installedCertSha256 },
                         installState = InstallState.INSTALLED,
+                        hasAutoUpdateReady = if (existing.latestVersion.isNotBlank() && !caughtUp) {
+                            existing.hasAutoUpdateReady
+                        } else false,
                         manualReason = if (existing.manualReason == "Не установлено") "" else existing.manualReason
                     )
                     toUpsert[rec.id] = rec
@@ -334,13 +365,19 @@ class DeviceSyncManager(
                 buildStoreUrl(newSource, pkg)
             } else existing.sourceUrl
             val resolved = existing.sourceType == SourceType.UNKNOWN && newSource != SourceType.UNKNOWN
+            val pkgBinaryChanged = existing.installedVersionCode != verCode ||
+                existing.installedUpdatedAtEpochMs != lastUpdateMs
+            // Keep installedReleaseTag if UpReInst just installed it (< 20s ago); clear if updated externally
+            val recentlyInstalledByUs = (System.currentTimeMillis() - existing.lastUpdatedAtEpochMs) in 0L..20_000L
+            val nextReleaseTag = if (pkgBinaryChanged && !recentlyInstalledByUs) "" else existing.installedReleaseTag
             val caughtUp = existing.latestVersion.isNotBlank() &&
                 !ru.evilraider.upreinst.util.VersionComparator.isReleaseNewer(
                     candidateVersion = existing.latestVersion,
                     installedVersion = verName,
                     releaseEpochMs = existing.lastReleaseEpochMs,
                     installedUpdatedAtEpochMs = lastUpdateMs,
-                    installedVersionCode = verCode
+                    installedVersionCode = verCode,
+                    installedReleaseTag = nextReleaseTag
                 )
             val clearManual = resolved || (caughtUp && !existing.upstreamUpdateAvailable && !existing.isPlayAutoUpdateOff && existing.lastError.isBlank())
             db.upsert(
@@ -348,6 +385,7 @@ class DeviceSyncManager(
                     installedVersion = verName,
                     installedVersionCode = verCode,
                     installedUpdatedAtEpochMs = lastUpdateMs,
+                    installedReleaseTag = nextReleaseTag,
                     installedCertSha256 = certSha.ifBlank { existing.installedCertSha256 },
                     installState = InstallState.INSTALLED,
                     sourceType = newSource,

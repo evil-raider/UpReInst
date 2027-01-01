@@ -205,28 +205,36 @@ class SettingsFragment : Fragment() {
 
         // Group 2: Ручной разбор и записи
         b.btnStartManualQueue.setOnClickListener {
-            val items = app.db.getAllRecords().filter {
-                it.shouldAppearInManualQueue() && it.effectiveOpenUrl().isNotBlank()
-            }
-            if (items.isEmpty()) {
-                OperationStatusManager.postInfo("Очередь проблем пуста (нет записей со ссылками)")
-            } else {
-                app.queueManager.startQueue(items, QueueMode.MANUAL_REVIEW)
-                OperationStatusManager.postInfo("Запущена очередь проблем (${items.size})")
+            viewLifecycleOwner.lifecycleScope.launch {
+                val items = withContext(Dispatchers.IO) {
+                    app.db.getAllRecords().filter {
+                        it.shouldAppearInManualQueue() && it.effectiveOpenUrl().isNotBlank()
+                    }
+                }
+                if (items.isEmpty()) {
+                    OperationStatusManager.postInfo("Очередь проблем пуста (нет записей со ссылками)")
+                } else {
+                    withContext(Dispatchers.IO) { app.queueManager.startQueue(items, QueueMode.MANUAL_REVIEW) }
+                    OperationStatusManager.postInfo("Запущена очередь проблем (${items.size})")
+                }
             }
         }
         b.btnStartFullQueue.setOnClickListener {
-            val items = app.db.getAllRecords().filter {
-                !it.isExcluded &&
-                    it.updatePolicy != UpdatePolicy.FREEZE &&
-                    !it.isEligibleForAutoInstall() &&
-                    it.effectiveOpenUrl().isNotBlank()
-            }
-            if (items.isEmpty()) {
-                OperationStatusManager.postInfo("Нет ручных записей со ссылками для очереди")
-            } else {
-                app.queueManager.startQueue(items, QueueMode.REINSTALL)
-                OperationStatusManager.postInfo("Запущена очередь ручных (${items.size})")
+            viewLifecycleOwner.lifecycleScope.launch {
+                val items = withContext(Dispatchers.IO) {
+                    app.db.getAllRecords().filter {
+                        !it.isExcluded &&
+                            it.updatePolicy != UpdatePolicy.FREEZE &&
+                            !it.isEligibleForAutoInstall() &&
+                            it.effectiveOpenUrl().isNotBlank()
+                    }
+                }
+                if (items.isEmpty()) {
+                    OperationStatusManager.postInfo("Нет ручных записей со ссылками для очереди")
+                } else {
+                    withContext(Dispatchers.IO) { app.queueManager.startQueue(items, QueueMode.REINSTALL) }
+                    OperationStatusManager.postInfo("Запущена очередь ручных (${items.size})")
+                }
             }
         }
         b.btnAddManual.setOnClickListener {
@@ -477,15 +485,16 @@ class SettingsFragment : Fragment() {
         val app = activity?.application as? UpReInstApp ?: return false
         if (_binding == null) return false
         val s = app.settings
-        val autoW = b.editAutoWeeks.text?.toString()?.trim()?.toIntOrNull()
-        val manW = b.editManualWeeks.text?.toString()?.trim()?.toIntOrNull()
-        val bkW = b.editBackupWeeks.text?.toString()?.trim()?.toIntOrNull()
-        val keep = b.editKeepCount.text?.toString()?.trim()?.toIntOrNull()
-        val llm = b.editLlmStaleDays.text?.toString()?.trim()?.toIntOrNull()
-        val retMs = b.editReturnDelay.text?.toString()?.trim()?.toLongOrNull()
-        val port = b.editSocks5Port.text?.toString()?.trim()?.toIntOrNull()
-        val pkg = b.editLauncherPkg.text?.toString()?.trim().orEmpty()
-        val host = b.editSocks5Host.text?.toString()?.trim().orEmpty()
+        val autoW = (b.editAutoWeeks.text?.toString()?.trim()?.toIntOrNull() ?: 2).coerceIn(1, 26)
+        val manW = (b.editManualWeeks.text?.toString()?.trim()?.toIntOrNull() ?: 4).coerceIn(1, 52)
+        val bkW = (b.editBackupWeeks.text?.toString()?.trim()?.toIntOrNull() ?: 2).coerceIn(1, 26)
+        val keep = (b.editKeepCount.text?.toString()?.trim()?.toIntOrNull() ?: 12).coerceIn(1, 100)
+        val llm = (b.editLlmStaleDays.text?.toString()?.trim()?.toIntOrNull() ?: 0).coerceIn(0, 365)
+        val retMs = (b.editReturnDelay.text?.toString()?.trim()?.toLongOrNull() ?: 1500L).coerceIn(300L, 15000L)
+        val rawPort = b.editSocks5Port.text?.toString()?.trim()?.toIntOrNull()
+        val port = if (rawPort != null && rawPort in 1..65535) rawPort else 1080
+        val pkg = b.editLauncherPkg.text?.toString()?.trim().orEmpty().ifBlank { "net.ohrz.lawndesk" }
+        val host = b.editSocks5Host.text?.toString()?.trim().orEmpty().ifBlank { "127.0.0.1" }
         val user = b.editSocks5User.text?.toString()?.trim().orEmpty()
         val pass = b.editSocks5Pass.text?.toString().orEmpty()
         val token = b.editGithubToken.text?.toString()?.trim().orEmpty()
@@ -495,10 +504,10 @@ class SettingsFragment : Fragment() {
             (bkW != s.backupIntervalWeeks) ||
             (keep != s.backupKeepCount) ||
             (llm != s.llmStaleDays) ||
-            (pkg.ifBlank { "net.ohrz.lawndesk" } != s.launcherPackage) ||
+            (pkg != s.launcherPackage) ||
             (retMs != s.autoReturnDelayMs) ||
             (token != s.githubToken) ||
-            (host.ifBlank { "127.0.0.1" } != s.socks5Host) ||
+            (host != s.socks5Host) ||
             (port != s.socks5Port) ||
             (user != s.socks5Username) ||
             (pass != s.socks5Password)

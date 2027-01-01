@@ -56,12 +56,17 @@ object ExportStorage {
                 val resolver = context.contentResolver
                 val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                     ?: throw IllegalStateException("MediaStore.insert вернул null")
-                resolver.openOutputStream(uri)?.use { out ->
-                    source.inputStream().use { input -> input.copyTo(out) }
-                } ?: throw IllegalStateException("Не удалось открыть поток Downloads")
-                values.clear()
-                values.put(MediaStore.Downloads.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        source.inputStream().use { input -> input.copyTo(out) }
+                    } ?: throw IllegalStateException("Не удалось открыть поток Downloads")
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } catch (e: Throwable) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw e
+                }
                 "Downloads/$PUBLIC_SUBDIR/${source.name}"
             } else {
                 @Suppress("DEPRECATION")

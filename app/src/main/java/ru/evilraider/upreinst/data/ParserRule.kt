@@ -254,11 +254,11 @@ object RuleEngine {
                 ?.let { normalizeUrl(it, baseUrl) }
         } else null
 
-        val finalVersion = version ?: run {
+        val finalVersion = version ?: if (rule.versionRegex.isBlank()) {
             val plain = afterScope.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ")
             VersionComparator.extractFirstVersion(dlUrl?.substringAfterLast("/") ?: plain)
                 ?: VersionComparator.extractFirstVersion(plain)
-        }
+        } else null
 
         return RuleParseResult(version = finalVersion, downloadUrl = dlUrl, postUrl = postUrl)
     }
@@ -382,7 +382,7 @@ object RulePackManager {
             note = record.note
         ).toJson()
 
-        ZipOutputStream(outZip.outputStream()).use { zos ->
+        ZipOutputStream(outZip.outputStream().buffered()).use { zos ->
             writeZipEntry(zos, "metadata.json", metadata.toString(2))
             writeZipEntry(zos, "candidates.json", candidates.toString(2))
             writeZipEntry(zos, "rule_template.json", template.toString(2))

@@ -111,15 +111,17 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         ) {
             UpdateEngine.withCycleLock {
                 val bm = BackupManager(app, app.db, app.settings)
-                // On retry, only re-attempt Drive upload of the latest local ZIP instead of creating duplicate local backups
+                // On retry, only re-attempt Drive upload if a fresh local ZIP (< 2 hours old) was just created
                 if (runAttemptCount > 0) {
                     val latest = bm.listLocalBackups().firstOrNull()
-                    if (latest != null && app.settings.isDriveConnected()) {
+                    if (latest != null &&
+                        (System.currentTimeMillis() - latest.lastModified()) < 2L * 60L * 60_000L &&
+                        app.settings.isDriveConnected()
+                    ) {
                         val up = GoogleDriveClient(app, app.settings)
                             .uploadBackupAndRotate(latest, app.settings.backupKeepCount)
                         return@withCycleLock if (up.isSuccess || runAttemptCount >= 2) Result.success() else Result.retry()
                     }
-                    return@withCycleLock Result.success()
                 }
                 val res = bm.createBackup(uploadToDrive = true)
                 val driveFailed = app.settings.isDriveConnected() && res.getOrNull()?.driveError != null
@@ -258,8 +260,7 @@ object WorkScheduler {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     fun isUnmeteredNetwork(context: Context): Boolean {
@@ -267,7 +268,6 @@ object WorkScheduler {
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 

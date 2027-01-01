@@ -172,9 +172,9 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             b.btnSheetCapture.setOnClickListener {
                 val formRec = buildRecordFromForm(rec.id)
                 existing = formRec
-                app.db.upsert(formRec)
                 initialSnapshot = captureFormSnapshot()
                 val url = formRec.effectiveOpenUrl().ifBlank { "https://4pda.to/forum/" }
+                app.appScope.launch { app.db.upsert(formRec) }
                 startActivity(SourceCaptureActivity.createIntent(requireContext(), formRec.id, url))
             }
             b.btnSheetDefer.text = if (rec.deferredUntilManualCycle) "Вернуть в очередь" else "Отложить проверку"
@@ -189,10 +189,10 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
                     return@setOnClickListener
                 }
                 existing = updatedInput
-                app.db.upsert(updatedInput)
                 initialSnapshot = captureFormSnapshot()
                 val btnSnap = ButtonProgressHelper.start(b.btnSheetRunCycle, "Выполнение…")
                 viewLifecycleOwner.lifecycleScope.launch {
+                    withContext(Dispatchers.IO) { app.db.upsert(updatedInput) }
                     val outcome = try {
                         OperationStatusManager.runOperation(
                             context = app,
@@ -249,18 +249,20 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             b.btnSheetDefer.setOnClickListener {
                 val latest = existing ?: rec
                 val newDefer = !latest.deferredUntilManualCycle
-                app.db.upsert(
-                    latest.copy(
-                        deferredUntilManualCycle = newDefer,
-                        deferredAtEpochMs = if (newDefer) System.currentTimeMillis() else 0L
+                app.appScope.launch {
+                    app.db.upsert(
+                        latest.copy(
+                            deferredUntilManualCycle = newDefer,
+                            deferredAtEpochMs = if (newDefer) System.currentTimeMillis() else 0L
+                        )
                     )
-                )
+                }
                 toast(if (newDefer) "Отложено до следующей ручной ревизии" else "Возвращено в ручную очередь")
                 allowCloseWithoutPrompt = true
                 dismissAllowingStateLoss()
             }
             b.btnSheetDelete.setOnClickListener {
-                app.db.delete(rec.id)
+                app.appScope.launch { app.db.delete(rec.id) }
                 toast("Запись удалена из базы")
                 allowCloseWithoutPrompt = true
                 dismissAllowingStateLoss()
@@ -489,13 +491,15 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             return
         }
         if (isNew && record.packageOrModuleId.isNotBlank()) {
-            val dup = app.db.getByPackageOrModuleId(record.packageOrModuleId)
+            val dup = app.db.recordsFlow.value.firstOrNull {
+                it.packageOrModuleId.equals(record.packageOrModuleId, ignoreCase = true)
+            }
             if (dup != null) {
                 toast("Пакет ${record.packageOrModuleId} уже есть (${dup.displayName})")
                 return
             }
         }
-        app.db.upsert(record)
+        app.appScope.launch { app.db.upsert(record) }
         initialSnapshot = captureFormSnapshot()
         allowCloseWithoutPrompt = true
         val openUrl = record.effectiveOpenUrl()

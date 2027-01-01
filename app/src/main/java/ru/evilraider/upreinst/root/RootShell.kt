@@ -49,22 +49,39 @@ object RootShell {
     @Volatile
     private var mountMasterSupported: Boolean? = null
 
+    @Volatile
+    private var mountMasterLastFailMs: Long = 0L
+
     private fun supportsMountMaster(): Boolean {
-        mountMasterSupported?.let { return it }
+        if (mountMasterSupported == true) return true
+        val now = System.currentTimeMillis()
+        if (mountMasterSupported == false && (now - mountMasterLastFailMs) < 10_000L) {
+            return false
+        }
         val ok = runCatching {
             val p = ProcessBuilder("su", "-mm", "-c", "id")
                 .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
+                .redirectErrorStream(true)
                 .start()
             runCatching { p.outputStream.close() }
+            val outBuf = StringBuffer()
+            val readerThread = Thread {
+                runCatching {
+                    p.inputStream.bufferedReader().use { outBuf.append(it.readText()) }
+                }
+            }.apply { isDaemon = true; start() }
             val finished = p.waitFor(5, TimeUnit.SECONDS)
             if (!finished) {
                 p.destroyForcibly()
+                readerThread.join(300)
                 false
             } else {
-                p.inputStream.bufferedReader().use { it.readText() }.contains("uid=0") && p.exitValue() == 0
+                readerThread.join(500)
+                outBuf.toString().contains("uid=0") && p.exitValue() == 0
             }
         }.getOrDefault(false)
         mountMasterSupported = ok
+        if (!ok) mountMasterLastFailMs = now
         return ok
     }
 
@@ -554,8 +571,28 @@ object RootShell {
               exit 5
             fi
             am force-stop $pkg
-            [ -d $stageDirQ/databases ] && { rm -rf "${'$'}DATA_DIR/databases" && mv $stageDirQ/databases "${'$'}DATA_DIR/databases"; }
-            [ -d $stageDirQ/shared_prefs ] && { rm -rf "${'$'}DATA_DIR/shared_prefs" && mv $stageDirQ/shared_prefs "${'$'}DATA_DIR/shared_prefs"; }
+            swap_dir() {
+              SUB="${'$'}1"
+              if [ ! -d $stageDirQ/"${'$'}SUB" ]; then return 0; fi
+              BAK="${'$'}DATA_DIR/${'$'}SUB.upreinst_bak"
+              rm -rf "${'$'}BAK"
+              if [ -d "${'$'}DATA_DIR/${'$'}SUB" ]; then
+                mv "${'$'}DATA_DIR/${'$'}SUB" "${'$'}BAK" || return 1
+              fi
+              if cp -a $stageDirQ/"${'$'}SUB" "${'$'}DATA_DIR/${'$'}SUB"; then
+                rm -rf "${'$'}BAK"
+                return 0
+              else
+                rm -rf "${'$'}DATA_DIR/${'$'}SUB"
+                [ -d "${'$'}BAK" ] && mv "${'$'}BAK" "${'$'}DATA_DIR/${'$'}SUB"
+                return 1
+              fi
+            }
+            if ! swap_dir databases || ! swap_dir shared_prefs; then
+              echo "Ошибка копирования данных лаунчера (выполнен откат)" >&2
+              rm -rf $stageDirQ $tmpTarQ
+              exit 6
+            fi
             rm -rf $stageDirQ $tmpTarQ
             chown -R "${'$'}OWNER" "${'$'}DATA_DIR/databases" "${'$'}DATA_DIR/shared_prefs" 2>/dev/null || true
             restorecon -R "${'$'}DATA_DIR/databases" "${'$'}DATA_DIR/shared_prefs" 2>/dev/null || true

@@ -12,6 +12,8 @@ object ButtonProgressHelper {
 
     data class Snapshot(
         val text: CharSequence,
+        val icon: android.graphics.drawable.Drawable?,
+        val iconTint: android.content.res.ColorStateList?,
         val iconGravity: Int,
         val iconPadding: Int,
         val iconSize: Int,
@@ -21,6 +23,8 @@ object ButtonProgressHelper {
     fun start(button: MaterialButton, activeLabel: String): Snapshot {
         val snap = Snapshot(
             text = button.text,
+            icon = button.icon,
+            iconTint = button.iconTint,
             iconGravity = button.iconGravity,
             iconPadding = button.iconPadding,
             iconSize = button.iconSize,
@@ -47,7 +51,8 @@ object ButtonProgressHelper {
     }
 
     fun stop(button: MaterialButton, snap: Snapshot) {
-        button.icon = null
+        button.icon = snap.icon
+        button.iconTint = snap.iconTint
         button.text = snap.text
         button.iconGravity = snap.iconGravity
         button.iconPadding = snap.iconPadding

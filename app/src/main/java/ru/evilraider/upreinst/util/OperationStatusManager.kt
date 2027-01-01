@@ -52,6 +52,7 @@ object OperationStatusManager {
 
     const val MAX_LINES = 10
     private val timeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
+    private val opMutex = kotlinx.coroutines.sync.Mutex()
 
     private val _state = MutableStateFlow(OperationUiState())
     val state: StateFlow<OperationUiState> = _state.asStateFlow()
@@ -69,33 +70,14 @@ object OperationStatusManager {
         }
     }
 
+    /**
+     * Technical/debug events go to AppLog file exports only.
+     * The 10-line live UI panel only shows human-readable user-facing messages
+     * posted explicitly via [appendLine], [postInfo], [ProgressReporter.log], or [runOperation].
+     */
+    @Suppress("UNUSED_PARAMETER")
     fun onAppLogEvent(level: String, tag: String, message: String) {
-        if (level == "D") return
-        if (tag == "Net" && message.contains("Direct failed", ignoreCase = true)) return
-        if (tag == "App") return
-        val short = message.lineSequence().firstOrNull().orEmpty().trim().take(120)
-        if (short.isBlank()) return
-        val prefix = when {
-            level == "E" -> "✕ "
-            level == "W" -> "! "
-            else -> ""
-        }
-        val label = when (tag) {
-            "Root" -> "Root"
-            "Download" -> "Загрузка"
-            "Drive" -> "Диск"
-            "Backup" -> "Бэкап"
-            "Rules" -> "Правила"
-            "Sync" -> "Синхр."
-            "CheckAll" -> "Проверка"
-            "AutoUpdate" -> "Автообн."
-            "PkgEvent" -> "Пакет"
-            "SigCheck" -> "Подпись"
-            "RuStore" -> "RuStore"
-            "GPlay" -> "GPlay"
-            else -> tag
-        }
-        appendLine("$prefix[$label] $short")
+        // Intentionally no-op: keep technical/debug log lines out of the user-facing 10-line panel.
     }
 
     fun postInfo(message: String, isError: Boolean = false) {
@@ -140,6 +122,7 @@ object OperationStatusManager {
         block: suspend (ProgressReporter) -> OperationOutcome
     ): OperationOutcome {
         val appContext = context.applicationContext
+        opMutex.lock()
         val wakeLock = if (acquireWakeLock) {
             runCatching {
                 val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -153,15 +136,21 @@ object OperationStatusManager {
         val reporter = ProgressReporter(appContext, opKey, showNotification, notifTitle)
         reporter.update(startHeadline, done = 0, total = 0, logLine = startHeadline)
 
-        val outcome = try {
-            block(reporter)
+        var outcome: OperationOutcome? = null
+        var cancelled = false
+        try {
+            outcome = block(reporter)
+            return outcome
         } catch (ce: kotlinx.coroutines.CancellationException) {
+            cancelled = true
             throw ce
         } catch (t: Throwable) {
-            OperationOutcome(
+            val errOutcome = OperationOutcome(
                 headline = "Ошибка: ${t.message ?: t.javaClass.simpleName}",
                 hasError = true
             )
+            outcome = errOutcome
+            return errOutcome
         } finally {
             if (showNotification) {
                 runCatching { Notifier.cancelOperationProgress(appContext) }
@@ -169,21 +158,24 @@ object OperationStatusManager {
             wakeLock?.let { wl ->
                 runCatching { if (wl.isHeld) wl.release() }
             }
-        }
-
-        val cleanFinal = outcome.headline.replace('\n', ' ').trim()
-        val stamped = "${LocalTime.now().format(timeFmt)}  $cleanFinal"
-        _state.update { cur ->
-            cur.copy(
-                isRunning = false,
-                opKey = "",
-                headline = cleanFinal,
-                done = 0,
-                total = 0,
-                hasError = outcome.hasError,
-                lines = (cur.lines + stamped).takeLast(MAX_LINES)
+            val finalOutcome = outcome ?: OperationOutcome(
+                headline = if (cancelled) "Операция прервана" else "Готово",
+                hasError = false
             )
+            val cleanFinal = finalOutcome.headline.replace('\n', ' ').trim()
+            val stamped = "${LocalTime.now().format(timeFmt)}  $cleanFinal"
+            _state.update { cur ->
+                cur.copy(
+                    isRunning = false,
+                    opKey = "",
+                    headline = cleanFinal,
+                    done = 0,
+                    total = 0,
+                    hasError = finalOutcome.hasError,
+                    lines = (cur.lines + stamped).takeLast(MAX_LINES)
+                )
+            }
+            opMutex.unlock()
         }
-        return outcome
     }
 }

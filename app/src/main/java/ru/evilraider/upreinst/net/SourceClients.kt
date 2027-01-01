@@ -79,8 +79,22 @@ data class FourPdaCheckResult(
 object SourceClients {
 
     private const val MAX_HTML_BYTES = 8 * 1024 * 1024
+    private const val MAX_CACHED_4PDA_ENTRIES = 60
+    private const val FOUR_PDA_MIN_INTERVAL_MS = 1_100L
+    private const val FOUR_PDA_CIRCUIT_BREAKER_MS = 120_000L
+    private const val UPSTREAM_COMPARE_CACHE_MS = 30L * 60L * 1000L
 
     val cachedFourPdaCandidates = java.util.concurrent.ConcurrentHashMap<String, Pair<List<FourPdaCandidate>, List<FourPdaCandidate>>>()
+
+    private val fourPdaThrottleLock = Any()
+    @Volatile
+    private var lastFourPdaRequestAtMs: Long = 0L
+    @Volatile
+    private var fourPdaCooldownUntilMs: Long = 0L
+    @Volatile
+    private var fourPdaConsecutive429: Int = 0
+
+    private val upstreamCompareCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Boolean>>()
 
     @Volatile
     var proxySettingsProvider: (() -> SettingsStore?)? = null
@@ -105,6 +119,8 @@ object SourceClients {
         OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.MINUTES)
             .followRedirects(true)
             .build()
     }
@@ -114,6 +130,7 @@ object SourceClients {
         OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
             .callTimeout(18, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
@@ -202,19 +219,20 @@ object SourceClients {
                 .proxy(proxy)
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
+                .writeTimeout(60, TimeUnit.SECONDS)
+                .callTimeout(10, TimeUnit.MINUTES)
                 .followRedirects(true)
                 .build()
             cachedProxyCheckHttp = OkHttpClient.Builder()
                 .proxy(proxy)
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
                 .callTimeout(22, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .build()
             runCatching { oldHttp?.connectionPool?.evictAll() }
-            runCatching { oldHttp?.dispatcher?.executorService?.shutdown() }
             runCatching { oldCheck?.connectionPool?.evictAll() }
-            runCatching { oldCheck?.dispatcher?.executorService?.shutdown() }
             AppLog.debug("Proxy", "Configured SOCKS5 ${cfg.host}:${cfg.port} (auth=${cfg.username.isNotBlank()})")
         }
         return if (forCheck) cachedProxyCheckHttp!! else cachedProxyHttp!!
@@ -372,6 +390,13 @@ object SourceClients {
     ): Result<Boolean> = runCatching {
         require(forkOwnerRepo.contains("/") && upstreamOwnerRepo.contains("/")) { "Invalid repo slug" }
         require(upstreamTag.isNotBlank()) { "Empty upstreamTag" }
+        val cacheKey = "${forkOwnerRepo.lowercase()}|${upstreamOwnerRepo.lowercase()}|${upstreamTag.trim()}"
+        val now = System.currentTimeMillis()
+        upstreamCompareCache[cacheKey]?.let { (ts, cachedResult) ->
+            if ((now - ts) < UPSTREAM_COMPARE_CACHE_MS) {
+                return@runCatching cachedResult
+            }
+        }
         val forkOwner = forkOwnerRepo.substringBefore('/').trim()
         val forkBranch = fetchRepoDefaultBranch(forkOwnerRepo, githubToken)
         val encodedTag = java.net.URLEncoder.encode(upstreamTag.trim(), "UTF-8").replace("+", "%20")
@@ -380,17 +405,20 @@ object SourceClients {
 
         val tagObj = JSONObject(tagCompareJson)
         val aheadBy = tagObj.optInt("ahead_by", 0)
-        if (aheadBy <= 0) return@runCatching false
-
-        // Verify the tag does not predate the fork's latest upstream sync commit (e.g. side-branch release tags)
-        val syncDateMs = runCatching {
-            val upBranch = fetchRepoDefaultBranch(upstreamOwnerRepo, githubToken)
-            val branchCompareUrl = "https://api.github.com/repos/$upstreamOwnerRepo/compare/$forkOwner:$forkBranch...$upBranch"
-            val branchCompareJson = executeGet(branchCompareUrl, githubToken = githubToken).getOrThrow()
-            extractMergeBaseEpochMs(JSONObject(branchCompareJson))
-        }.getOrDefault(0L)
-
-        evaluateTagCompareUnmerged(tagObj, upstreamPublishedAt, syncDateMs)
+        val unmerged = if (aheadBy <= 0) {
+            false
+        } else {
+            // Verify the tag does not predate the fork's latest upstream sync commit (e.g. side-branch release tags)
+            val syncDateMs = runCatching {
+                val upBranch = fetchRepoDefaultBranch(upstreamOwnerRepo, githubToken)
+                val branchCompareUrl = "https://api.github.com/repos/$upstreamOwnerRepo/compare/$forkOwner:$forkBranch...$upBranch"
+                val branchCompareJson = executeGet(branchCompareUrl, githubToken = githubToken).getOrThrow()
+                extractMergeBaseEpochMs(JSONObject(branchCompareJson))
+            }.getOrDefault(0L)
+            evaluateTagCompareUnmerged(tagObj, upstreamPublishedAt, syncDateMs)
+        }
+        upstreamCompareCache[cacheKey] = now to unmerged
+        unmerged
     }
 
     internal fun extractMergeBaseEpochMs(compareObj: JSONObject): Long {
@@ -1081,12 +1109,17 @@ object SourceClients {
 
         // Stage 2: Scan tail pages backwards (up to 7 pages by default, or 1 page if header already has a fresh match)
         val totalPages = FourPdaParser.extractTotalPages(html)
+        val headerPostId = FourPdaParser.extractHeaderPostId(html)
         val recentAll = mutableListOf<FourPdaCandidate>()
         if (topicId.isNotBlank()) {
             val pagesToScan = if (headerHasStrongNewer) 1 else maxTailPages.coerceAtMost(totalPages)
             val lowestPage = (totalPages - pagesToScan + 1).coerceAtLeast(1)
             AppLog.debug("4PDA", "${record.displayName}: tid=$topicId totalPages=$totalPages scanning=$totalPages..$lowestPage (headerStrong=$headerHasStrongNewer)")
             for (pageNum in totalPages downTo lowestPage) {
+                if (isFourPdaCircuitBroken()) {
+                    AppLog.debug("4PDA", "${record.displayName}: stopping tail scan due to 4PDA 429 cooldown")
+                    break
+                }
                 val pageHtml = if (pageNum == 1) {
                     html
                 } else {
@@ -1106,7 +1139,8 @@ object SourceClients {
                     installedVersion = record.installedVersion,
                     requireModKeywords = requireModKw,
                     deviceSdk = deviceSdk,
-                    expectedPackage = record.packageOrModuleId
+                    expectedPackage = record.packageOrModuleId,
+                    headerPostId = headerPostId
                 )
                 AppLog.debug("4PDA", "${record.displayName}: page $pageNum -> ${pageCands.size} attachment candidates")
                 recentAll.addAll(pageCands)
@@ -1130,7 +1164,8 @@ object SourceClients {
                     installedVersion = record.installedVersion,
                     requireModKeywords = requireModKw,
                     deviceSdk = deviceSdk,
-                    expectedPackage = record.packageOrModuleId
+                    expectedPackage = record.packageOrModuleId,
+                    headerPostId = headerPostId
                 )
             )
         }
@@ -1142,6 +1177,7 @@ object SourceClients {
         val topHeader = if (cookie.isNotBlank() && keywords.isNotEmpty()) {
             rawTopHeader.map { c ->
                 if (preResolvedCount < 2 &&
+                    !isFourPdaCircuitBroken() &&
                     c.matchedPattern &&
                     c.version.isBlank() &&
                     c.downloadUrl.isBlank() &&
@@ -1186,6 +1222,9 @@ object SourceClients {
             }
         } else rawTopHeader
 
+        if (cachedFourPdaCandidates.size >= MAX_CACHED_4PDA_ENTRIES) {
+            cachedFourPdaCandidates.keys.firstOrNull()?.let { cachedFourPdaCandidates.remove(it) }
+        }
         cachedFourPdaCandidates[record.id] = topHeader to topRecent
 
         val eligible = (topHeader + topRecent)
@@ -1391,16 +1430,86 @@ object SourceClients {
         return TelegramCheckResult(bestOverall, msg)
     }
 
+    internal fun isFourPdaCircuitBroken(nowMs: Long = System.currentTimeMillis()): Boolean =
+        fourPdaConsecutive429 >= 2 && nowMs < fourPdaCooldownUntilMs
+
+    internal fun resetFourPdaThrottleForTest() {
+        synchronized(fourPdaThrottleLock) {
+            lastFourPdaRequestAtMs = 0L
+            fourPdaCooldownUntilMs = 0L
+            fourPdaConsecutive429 = 0
+        }
+    }
+
+    private fun waitFourPdaSlotOrFail() {
+        var sleepMs: Long
+        synchronized(fourPdaThrottleLock) {
+            val now = System.currentTimeMillis()
+            if (fourPdaConsecutive429 >= 2 && now < fourPdaCooldownUntilMs) {
+                val remSec = ((fourPdaCooldownUntilMs - now + 999L) / 1000L).coerceAtLeast(1L)
+                throw IllegalStateException("HTTP 429 (пауза ${remSec}с — лимит запросов)")
+            }
+            val targetMs = maxOf(lastFourPdaRequestAtMs + FOUR_PDA_MIN_INTERVAL_MS, fourPdaCooldownUntilMs)
+            sleepMs = (targetMs - now).coerceAtLeast(0L)
+            // Reserve the next slot immediately so concurrent threads queue politely instead of bursting
+            lastFourPdaRequestAtMs = now + sleepMs
+        }
+        if (sleepMs > 0L) {
+            try {
+                Thread.sleep(sleepMs)
+            } catch (ie: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw ie
+            }
+        }
+    }
+
+    private fun recordFourPda429(retryAfterHeader: String?): Long {
+        val headerSec = retryAfterHeader?.trim()?.toLongOrNull()
+        val waitMs: Long
+        val hits: Int
+        synchronized(fourPdaThrottleLock) {
+            fourPdaConsecutive429++
+            hits = fourPdaConsecutive429
+            val computedSec = when {
+                headerSec != null && headerSec > 0L -> headerSec.coerceIn(5L, 120L)
+                hits == 1 -> 15L
+                else -> FOUR_PDA_CIRCUIT_BREAKER_MS / 1000L
+            }
+            waitMs = computedSec * 1000L
+            val until = System.currentTimeMillis() + waitMs
+            if (until > fourPdaCooldownUntilMs) {
+                fourPdaCooldownUntilMs = until
+            }
+        }
+        val sec = waitMs / 1000L
+        AppLog.warn("4PDA", "HTTP 429 rate-limit hit #$hits -> pausing ${sec}s")
+        ru.evilraider.upreinst.util.OperationStatusManager.appendLine(
+            if (hits == 1) "⚠ 4PDA: лимит запросов (429), пауза ${sec}с…"
+            else "⚠ 4PDA: повторный лимит (429), откладываем запросы на ${sec}с"
+        )
+        return waitMs
+    }
+
+    private fun recordFourPdaSuccess() {
+        synchronized(fourPdaThrottleLock) {
+            fourPdaConsecutive429 = 0
+            fourPdaCooldownUntilMs = 0L
+        }
+    }
+
     fun downloadFile(
         url: String,
         dest: File,
         cookie: String = "",
         githubToken: String = ""
     ): Result<File> = runCatching {
+        val isFourPda = urlHostMatches(url, "4pda.to")
+        if (isFourPda) waitFourPdaSlotOrFail()
         val reqBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", UA)
-        if (cookie.isNotBlank() && urlHostMatches(url, "4pda.to")) {
+        if (cookie.isNotBlank() && isFourPda) {
             reqBuilder.header("Cookie", cookie)
         }
         // Only send GitHub bearer token to api.github.com (never to CDN redirect targets like objects.githubusercontent.com)
@@ -1409,10 +1518,14 @@ object SourceClients {
         }
         executeWithRouting(url, forCheck = false) { client, viaProxy ->
             client.newCall(reqBuilder.build()).execute().use { resp ->
+                if (resp.code == 429 && isFourPda) {
+                    recordFourPda429(resp.header("Retry-After"))
+                }
                 if (!resp.isSuccessful) {
                     AppLog.warn("Download", "HTTP ${resp.code} proxy=$viaProxy url=$url")
                     throw IllegalStateException("Ошибка скачивания HTTP ${resp.code}")
                 }
+                if (isFourPda) recordFourPdaSuccess()
                 val body = resp.body ?: throw IllegalStateException("Пустое тело ответа")
                 dest.parentFile?.mkdirs()
                 dest.outputStream().use { out ->
@@ -1438,56 +1551,76 @@ object SourceClients {
         githubToken: String = "",
         charsetOverride: String = ""
     ): Result<String> = runCatching {
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .header("User-Agent", UA)
-        if (githubToken.isNotBlank() && urlHostMatches(url, "api.github.com")) {
-            reqBuilder.header("Authorization", "Bearer $githubToken")
-        }
-        if (cookie.isNotBlank() && urlHostMatches(url, "4pda.to")) {
-            reqBuilder.header("Cookie", cookie)
-        }
-        if (urlHostMatches(url, "backapi.rustore.ru")) {
-            reqBuilder.header("ruStoreVerCode", RUSTORE_VER_CODE)
-        }
-        executeWithRouting(url, forCheck = true) { client, viaProxy ->
-            client.newCall(reqBuilder.build()).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    AppLog.debug("HTTP", "GET ${resp.code} proxy=$viaProxy url=$url")
-                    throw IllegalStateException("HTTP ${resp.code}")
-                }
-                val body = resp.body ?: return@use ""
-                val contentLen = body.contentLength()
-                if (contentLen > MAX_HTML_BYTES) {
-                    throw IllegalStateException("Ответ слишком большой (${contentLen / (1024 * 1024)} МБ)")
-                }
-                val baos = java.io.ByteArrayOutputStream()
-                val buf = ByteArray(8192)
-                var total = 0
-                body.byteStream().use { ins ->
-                    while (true) {
-                        val n = ins.read(buf)
-                        if (n <= 0) break
-                        total += n
-                        if (total > MAX_HTML_BYTES) {
-                            throw IllegalStateException("Ответ превышает лимит ${MAX_HTML_BYTES / (1024 * 1024)} МБ")
-                        }
-                        baos.write(buf, 0, n)
-                    }
-                }
-                val bytes = baos.toByteArray()
-                val isFourPda = urlHostMatches(url, "4pda.to")
-                val contentType = resp.header("Content-Type").orEmpty()
-                val charset = when {
-                    charsetOverride.isNotBlank() ->
-                        runCatching { Charset.forName(charsetOverride) }.getOrDefault(Charsets.UTF_8)
-                    isFourPda || contentType.contains("1251", ignoreCase = true) -> WINDOWS_1251
-                    else -> Charsets.UTF_8
-                }
-                AppLog.debug("HTTP", "GET ${resp.code} ${bytes.size}B proxy=$viaProxy url=$url")
-                String(bytes, charset)
+        val isFourPda = urlHostMatches(url, "4pda.to")
+        val maxAttempts = if (isFourPda) 2 else 1
+        var attempt = 0
+        while (true) {
+            attempt++
+            if (isFourPda) waitFourPdaSlotOrFail()
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .header("User-Agent", UA)
+            if (githubToken.isNotBlank() && urlHostMatches(url, "api.github.com")) {
+                reqBuilder.header("Authorization", "Bearer $githubToken")
             }
+            if (cookie.isNotBlank() && isFourPda) {
+                reqBuilder.header("Cookie", cookie)
+            }
+            if (urlHostMatches(url, "backapi.rustore.ru")) {
+                reqBuilder.header("ruStoreVerCode", RUSTORE_VER_CODE)
+            }
+            var retryAfter429 = false
+            val bodyText = executeWithRouting(url, forCheck = true) { client, viaProxy ->
+                client.newCall(reqBuilder.build()).execute().use { resp ->
+                    if (resp.code == 429 && isFourPda) {
+                        AppLog.debug("HTTP", "GET 429 proxy=$viaProxy url=$url")
+                        val waitMs = recordFourPda429(resp.header("Retry-After"))
+                        if (attempt < maxAttempts && !isFourPdaCircuitBroken() && waitMs <= 30_000L) {
+                            retryAfter429 = true
+                            return@use ""
+                        }
+                        throw IllegalStateException("HTTP 429 (лимит запросов — пауза)")
+                    }
+                    if (!resp.isSuccessful) {
+                        AppLog.debug("HTTP", "GET ${resp.code} proxy=$viaProxy url=$url")
+                        throw IllegalStateException("HTTP ${resp.code}")
+                    }
+                    if (isFourPda) recordFourPdaSuccess()
+                    val body = resp.body ?: return@use ""
+                    val contentLen = body.contentLength()
+                    if (contentLen > MAX_HTML_BYTES) {
+                        throw IllegalStateException("Ответ слишком большой (${contentLen / (1024 * 1024)} МБ)")
+                    }
+                    val baos = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    body.byteStream().use { ins ->
+                        while (true) {
+                            val n = ins.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > MAX_HTML_BYTES) {
+                                throw IllegalStateException("Ответ превышает лимит ${MAX_HTML_BYTES / (1024 * 1024)} МБ")
+                            }
+                            baos.write(buf, 0, n)
+                        }
+                    }
+                    val bytes = baos.toByteArray()
+                    val contentType = resp.header("Content-Type").orEmpty()
+                    val charset = when {
+                        charsetOverride.isNotBlank() ->
+                            runCatching { Charset.forName(charsetOverride) }.getOrDefault(Charsets.UTF_8)
+                        isFourPda || contentType.contains("1251", ignoreCase = true) -> WINDOWS_1251
+                        else -> Charsets.UTF_8
+                    }
+                    AppLog.debug("HTTP", "GET ${resp.code} ${bytes.size}B proxy=$viaProxy url=$url")
+                    String(bytes, charset)
+                }
+            }
+            if (!retryAfter429) return@runCatching bodyText
         }
+        @Suppress("UNREACHABLE_CODE")
+        ""
     }.onFailure { err ->
         if (err !is IllegalStateException || !err.message.orEmpty().startsWith("HTTP ")) {
             AppLog.warn("HTTP", "GET FAIL ${err.javaClass.simpleName}: ${err.message} url=$url")

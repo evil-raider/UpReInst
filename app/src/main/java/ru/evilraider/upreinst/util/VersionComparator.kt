@@ -13,10 +13,10 @@ object VersionComparator {
         """(?i)(?:^|[\s._\-])(?:release|debug|foss|standard|arm64-v8a|armeabi-v7a|x86_64|x86|online)(?=$|[\s._\-])"""
     )
     private val VERSION_IN_TEXT = Regex(
-        """(?i)(?:^|[\s_\-/]|v\.?)\s*(\d+(?:\.\d+){1,4})(?:[\s_\-+a-zA-Z0-9.()]*|$)"""
+        """(?i)(?:^|[\s_\-/(\[]|v\.?)\s*(\d+(?:\.\d+){1,4})(?!\d|\.\d)"""
     )
     private val VERSION_UNDERSCORE_IN_TEXT = Regex(
-        """(?:^|[\s_\-/]|v\.?)(\d+(?:_\d+){2,4})(?:[\s_\-+a-zA-Z0-9.()]*|$)"""
+        """(?:^|[\s_\-/(\[]|v\.?)(\d+(?:_\d+){2,4})(?!\d|_\d)"""
     )
     private val HASH_SUFFIX = Regex("""-[0-9a-f]{7,40}$""", RegexOption.IGNORE_CASE)
     private val PRERELEASE_REGEX = Regex("""(?i)(?:^|[._\-])(alpha|a|beta|b|rc|pre|mod|r)[\s._\-]?(\d+)?""")
@@ -113,9 +113,19 @@ object VersionComparator {
         return true
     }
 
+    private val SIZE_OR_UNIT_AFTER_REGEX = Regex(
+        """^\s*(?:мб|кб|гб|тб|байт|mb|kb|gb|tb|mib|kib|gib|%|px|dpi|sp|dp)(?![a-zA-Zа-яА-ЯёЁ0-9])""",
+        RegexOption.IGNORE_CASE
+    )
+
     fun extractFirstVersion(text: String?): String? {
         if (text.isNullOrBlank()) return null
-        VERSION_IN_TEXT.find(text)?.groupValues?.getOrNull(1)?.let { return it }
+        for (m in VERSION_IN_TEXT.findAll(text)) {
+            val g = m.groups[1] ?: continue
+            val tail = text.substring(g.range.last + 1)
+            if (SIZE_OR_UNIT_AFTER_REGEX.containsMatchIn(tail)) continue
+            return g.value
+        }
         return VERSION_UNDERSCORE_IN_TEXT.find(text)?.groupValues?.getOrNull(1)?.replace('_', '.')
     }
 
@@ -145,18 +155,27 @@ object VersionComparator {
 
     /**
      * Compares a remote release/tag against an installed package version.
-     * When the versioning schemes are incompatible (e.g. GitHub tag "v116" vs APK versionName "3.4"),
-     * uses release publish timestamp vs PackageInfo.lastUpdateTime (or single integer vs versionCode)
-     * instead of invalid numeric comparison (116 > 3).
+     * - If UpReInst already installed [installedReleaseTag] for the current APK (automatically
+     *   cleared whenever the APK changes externally), compares against it so hardcoded manifest
+     *   versionNames (e.g. Lawndesk "1.0" vs tag "v1.0.17") never re-install in a loop.
+     * - When base versions match and the candidate only differs by a `-mod.N`/`-rN` tag suffix
+     *   omitted from Android's `versionName` (e.g. "v2.11.7-mod.14" vs "2.11.7"), uses release
+     *   timestamp vs `PackageInfo.lastUpdateTime` to avoid infinite re-install loops.
+     * - When versioning schemes are incompatible (e.g. GitHub tag "v116" vs APK "3.4"),
+     *   uses release publish timestamp vs `PackageInfo.lastUpdateTime` (or single integer vs versionCode).
      */
     fun isReleaseNewer(
         candidateVersion: String?,
         installedVersion: String?,
         releaseEpochMs: Long = 0L,
         installedUpdatedAtEpochMs: Long = 0L,
-        installedVersionCode: Long = 0L
+        installedVersionCode: Long = 0L,
+        installedReleaseTag: String = ""
     ): Boolean {
         if (candidateVersion.isNullOrBlank()) return false
+        if (installedReleaseTag.isNotBlank() && compare(candidateVersion, installedReleaseTag) <= 0) {
+            return false
+        }
         if (installedVersion.isNullOrBlank()) return true
         if (hasSchemeMismatch(candidateVersion, installedVersion)) {
             if (releaseEpochMs > 0L && installedUpdatedAtEpochMs > 0L) {
@@ -168,6 +187,13 @@ object VersionComparator {
                 return candTok.first() > installedVersionCode
             }
             return false
+        }
+        if (isSameVersion(candidateVersion, installedVersion)) {
+            val (cKind, _) = extractSuffixRank(candidateVersion)
+            val (iKind, iNum) = extractSuffixRank(installedVersion)
+            if (cKind == 5 && iKind == 4 && iNum == 0 && releaseEpochMs > 0L && installedUpdatedAtEpochMs > 0L) {
+                return releaseEpochMs > installedUpdatedAtEpochMs + 60_000L
+            }
         }
         return isNewer(candidateVersion, installedVersion)
     }

@@ -231,7 +231,7 @@ object AppLog {
             appendLine("Drive connected: ${settings.isDriveConnected()}")
             appendLine("Log files: ${files.size}, total bytes: ${files.sumOf { it.length() }}")
         }
-        ZipOutputStream(outZip.outputStream()).use { zos ->
+        ZipOutputStream(outZip.outputStream().buffered()).use { zos ->
             zos.putNextEntry(ZipEntry("diagnostics.txt"))
             zos.write(diag.toByteArray(Charsets.UTF_8))
             zos.closeEntry()
