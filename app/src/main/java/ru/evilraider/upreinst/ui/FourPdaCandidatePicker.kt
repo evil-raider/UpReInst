@@ -1,7 +1,6 @@
 package ru.evilraider.upreinst.ui
 
 import android.content.Context
-import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +12,8 @@ import ru.evilraider.upreinst.net.FourPdaCandidate
 import ru.evilraider.upreinst.net.SourceClients
 import ru.evilraider.upreinst.net.UpdateEngine
 import ru.evilraider.upreinst.util.LinkLauncher
+import ru.evilraider.upreinst.util.OperationOutcome
+import ru.evilraider.upreinst.util.OperationStatusManager
 
 /**
  * Displays up to 5 header candidates + 5 recent-post candidates from a 4PDA topic
@@ -29,7 +30,7 @@ object FourPdaCandidatePicker {
         onDone: (() -> Unit)? = null
     ) {
         if (candidates.isEmpty()) {
-            Toast.makeText(context, "Кандидаты на 4PDA не найдены", Toast.LENGTH_SHORT).show()
+            OperationStatusManager.postInfo("Кандидаты на 4PDA не найдены")
             return
         }
         val labels = candidates.map { c ->
@@ -78,9 +79,9 @@ object FourPdaCandidatePicker {
                         val url = candidate.postUrl.ifBlank { candidate.downloadUrl }
                         if (url.isNotBlank()) {
                             LinkLauncher.openUrl(context, url)
-                                .onFailure { Toast.makeText(context, "Ошибка: ${it.message}", Toast.LENGTH_SHORT).show() }
+                                .onFailure { OperationStatusManager.postInfo("Ошибка: ${it.message}", isError = true) }
                         } else {
-                            Toast.makeText(context, "Нет ссылки на пост", Toast.LENGTH_SHORT).show()
+                            OperationStatusManager.postInfo("Нет ссылки на пост", isError = true)
                         }
                     }
                 }
@@ -90,7 +91,7 @@ object FourPdaCandidatePicker {
     }
 
     private fun installCandidate(
-        context: Context,
+        @Suppress("UNUSED_PARAMETER") context: Context,
         @Suppress("UNUSED_PARAMETER") scope: CoroutineScope,
         app: UpReInstApp,
         record: AppRecord,
@@ -98,19 +99,30 @@ object FourPdaCandidatePicker {
         rememberModder: Boolean,
         onDone: (() -> Unit)?
     ) {
-        Toast.makeText(context, "Загружаю кандидата ${candidate.version.ifBlank { candidate.title }}…", Toast.LENGTH_SHORT).show()
+        val label = candidate.version.ifBlank { candidate.title }
         app.appScope.launch {
-            val resultMsg = runCatching {
+            OperationStatusManager.runOperation(
+                context = app,
+                opKey = "4pda:${record.id}",
+                startHeadline = "Установка ${record.displayName} ($label)…",
+                notifTitle = record.displayName,
+                showNotification = true,
+                acquireWakeLock = true
+            ) { reporter ->
                 val dlUrl = if (candidate.downloadUrl.isNotBlank()) {
                     candidate.downloadUrl
                 } else {
+                    reporter.update("Получение ссылки из поста 4PDA…")
                     val res = SourceClients.resolveFourPdaCandidateDownload(
                         candidate = candidate,
                         cookie = app.settings.fourPdaCookie,
                         preferredAbi = app.settings.preferredAbi,
-                        patterns = record.orderedSearchPatterns()
+                        patterns = record.orderedSearchPatterns(),
+                        expectedPackage = record.packageOrModuleId
                     )
-                    res.getOrElse { return@runCatching "Не удалось получить файл: ${it.message}" }
+                    res.getOrElse {
+                        return@runOperation OperationOutcome("Не удалось получить файл: ${it.message}", hasError = true)
+                    }
                 }
 
                 val targetRec = if (rememberModder && candidate.author.isNotBlank()) {
@@ -123,6 +135,7 @@ object FourPdaCandidatePicker {
                     updated
                 } else record
 
+                reporter.update("Скачивание и установка: ${record.displayName}…")
                 val installRes = UpdateEngine(app, app.db, app.settings).installRecordViaRoot(
                     record = targetRec,
                     allowSignatureMismatch = true,
@@ -134,14 +147,14 @@ object FourPdaCandidatePicker {
                     onSuccess = { installed ->
                         val ver = installed.installedVersion.ifBlank { candidate.version }
                         val savedNote = if (rememberModder && candidate.author.isNotBlank()) " (запомнен ${candidate.author})" else ""
-                        "Установлено: $ver$savedNote"
+                        OperationOutcome("${record.displayName}: установлено $ver$savedNote", hasError = false)
                     },
-                    onFailure = { "Ошибка установки: ${it.message}" }
+                    onFailure = {
+                        OperationOutcome("${record.displayName}: ошибка установки: ${it.message}", hasError = true)
+                    }
                 )
-            }.getOrElse { "Ошибка: ${it.message}" }
-
+            }
             withContext(Dispatchers.Main) {
-                Toast.makeText(app, resultMsg, Toast.LENGTH_LONG).show()
                 onDone?.invoke()
             }
         }

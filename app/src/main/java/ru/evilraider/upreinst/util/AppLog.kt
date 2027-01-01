@@ -91,6 +91,7 @@ object AppLog {
             "D" -> android.util.Log.d("UpReInst/$tag", message)
             else -> android.util.Log.i("UpReInst/$tag", message)
         }
+        OperationStatusManager.onAppLogEvent(level, tag, message)
         if (forceFile && logDir != null) {
             val fileLine = "${now.format(fileLineFmt)} [$level/$tag] $message\n"
             val date = now.toLocalDate()

@@ -12,14 +12,33 @@
         android:layout_height="wrap_content"
         android:orientation="vertical">
 
+        <!-- Current State Summary -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Действия"
+            android:text="Текущее состояние"
             android:textSize="13sp"
             android:textStyle="bold" />
 
-        <!-- Compact 2-column action grid with clear names and short captions -->
+        <TextView
+            android:id="@+id/statusSummary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:background="@drawable/bg_status_pill"
+            android:lineSpacingExtra="2dp"
+            android:padding="10dp"
+            android:textSize="11.5sp" />
+
+        <!-- Group 1: Обновление и синхронизация (Green Filled) -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Обновление и синхронизация"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -34,7 +53,6 @@
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnSync"
-                    style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="match_parent"
                     android:layout_height="34dp"
                     android:insetLeft="0dp"
@@ -45,8 +63,10 @@
                     android:minHeight="0dp"
                     android:paddingHorizontal="6dp"
                     android:paddingVertical="0dp"
-                    android:text="Обновить список"
-                    android:textSize="11.5sp"
+                    android:text="Синхронизировать список"
+                    android:textColor="@android:color/white"
+                    android:textSize="11sp"
+                    app:backgroundTint="@color/seed_primary"
                     app:cornerRadius="4dp" />
 
                 <TextView
@@ -55,7 +75,7 @@
                     android:layout_marginTop="2dp"
                     android:alpha="0.62"
                     android:paddingHorizontal="2dp"
-                    android:text="Считывает софт, KSU-модули и автообн. GPlay"
+                    android:text="Считать пакеты, KSU-модули и автообновление GPlay"
                     android:textSize="9.5sp" />
             </LinearLayout>
 
@@ -68,7 +88,6 @@
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnCheckAll"
-                    style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="match_parent"
                     android:layout_height="34dp"
                     android:insetLeft="0dp"
@@ -79,47 +98,10 @@
                     android:minHeight="0dp"
                     android:paddingHorizontal="6dp"
                     android:paddingVertical="0dp"
-                    android:text="Проверить версии"
-                    android:textSize="11.5sp"
-                    app:cornerRadius="4dp" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:alpha="0.62"
-                    android:paddingHorizontal="2dp"
-                    android:text="Ищет свежие релизы по сети (кроме исключ.)"
-                    android:textSize="9.5sp" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="horizontal">
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnAutoUpdateNow"
-                    android:layout_width="match_parent"
-                    android:layout_height="34dp"
-                    android:insetLeft="0dp"
-                    android:insetTop="0dp"
-                    android:insetRight="0dp"
-                    android:insetBottom="0dp"
-                    android:minWidth="0dp"
-                    android:minHeight="0dp"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="0dp"
-                    android:text="Уст. автообновления"
+                    android:text="Проверить обновления"
+                    android:textColor="@android:color/white"
                     android:textSize="11sp"
+                    app:backgroundTint="@color/seed_primary"
                     app:cornerRadius="4dp" />
 
                 <TextView
@@ -128,49 +110,52 @@
                     android:layout_marginTop="2dp"
                     android:alpha="0.62"
                     android:paddingHorizontal="2dp"
-                    android:text="Тихо ставит через Root всё с политикой «Авто»"
-                    android:textSize="9.5sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnAddManual"
-                    style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="34dp"
-                    android:insetLeft="0dp"
-                    android:insetTop="0dp"
-                    android:insetRight="0dp"
-                    android:insetBottom="0dp"
-                    android:minWidth="0dp"
-                    android:minHeight="0dp"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="0dp"
-                    android:text="+ Добавить запись"
-                    android:textSize="11.5sp"
-                    app:cornerRadius="4dp" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:alpha="0.62"
-                    android:paddingHorizontal="2dp"
-                    android:text="Новая карточка + сразу открыть для снимка"
+                    android:text="Найти новые версии по сети без установки"
                     android:textSize="9.5sp" />
             </LinearLayout>
         </LinearLayout>
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnAutoUpdateNow"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="6dp"
+            android:insetLeft="0dp"
+            android:insetTop="0dp"
+            android:insetRight="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="0dp"
+            android:text="Установить автообновления"
+            android:textColor="@android:color/white"
+            android:textSize="11.5sp"
+            app:backgroundTint="@color/seed_primary"
+            app:cornerRadius="4dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:alpha="0.62"
+            android:paddingHorizontal="2dp"
+            android:text="Проверить и тихо установить через Root все записи с режимом «Авто»"
+            android:textSize="9.5sp" />
+
+        <!-- Group 2: Ручной разбор и записи (Amber Tonal) -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Ручной разбор и записи"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             android:orientation="horizontal">
 
             <LinearLayout
@@ -181,7 +166,7 @@
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnStartManualQueue"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="match_parent"
                     android:layout_height="34dp"
                     android:insetLeft="0dp"
@@ -192,8 +177,10 @@
                     android:minHeight="0dp"
                     android:paddingHorizontal="6dp"
                     android:paddingVertical="0dp"
-                    android:text="Очередь проблем"
-                    android:textSize="11.5sp"
+                    android:text="Запустить очередь проблем"
+                    android:textColor="@color/btn_manual_text"
+                    android:textSize="10.5sp"
+                    app:backgroundTint="@color/btn_manual_bg"
                     app:cornerRadius="4dp" />
 
                 <TextView
@@ -202,7 +189,7 @@
                     android:layout_marginTop="2dp"
                     android:alpha="0.62"
                     android:paddingHorizontal="2dp"
-                    android:text="Открывает по очереди то, где нужно внимание"
+                    android:text="Открыть по очереди записи, требующие внимания"
                     android:textSize="9.5sp" />
             </LinearLayout>
 
@@ -215,7 +202,7 @@
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnStartFullQueue"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="match_parent"
                     android:layout_height="34dp"
                     android:insetLeft="0dp"
@@ -226,8 +213,10 @@
                     android:minHeight="0dp"
                     android:paddingHorizontal="6dp"
                     android:paddingVertical="0dp"
-                    android:text="Очередь всех ручных"
-                    android:textSize="11sp"
+                    android:text="Запустить очередь ручных"
+                    android:textColor="@color/btn_manual_text"
+                    android:textSize="10.5sp"
+                    app:backgroundTint="@color/btn_manual_bg"
                     app:cornerRadius="4dp" />
 
                 <TextView
@@ -236,15 +225,53 @@
                     android:layout_marginTop="2dp"
                     android:alpha="0.62"
                     android:paddingHorizontal="2dp"
-                    android:text="Открывает по очереди все ссылки без автоуст."
+                    android:text="Открыть по очереди все ссылки без автоустановки"
                     android:textSize="9.5sp" />
             </LinearLayout>
         </LinearLayout>
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnAddManual"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="match_parent"
+            android:layout_height="34dp"
+            android:layout_marginTop="6dp"
+            android:insetLeft="0dp"
+            android:insetTop="0dp"
+            android:insetRight="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:text="Добавить запись"
+            android:textColor="@color/btn_manual_text"
+            android:textSize="11.5sp"
+            app:backgroundTint="@color/btn_manual_bg"
+            app:cornerRadius="4dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:alpha="0.62"
+            android:paddingHorizontal="2dp"
+            android:text="Создать карточку вручную и при необходимости сделать снимок"
+            android:textSize="9.5sp" />
+
+        <!-- Group 3: Бэкапы, правила и логи (Blue Tonal) -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Бэкапы, правила и логи"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             android:orientation="horizontal">
 
             <LinearLayout
@@ -266,8 +293,10 @@
                     android:minHeight="0dp"
                     android:paddingHorizontal="6dp"
                     android:paddingVertical="0dp"
-                    android:text="Создать бэкап"
+                    android:text="Выгрузить бэкап"
+                    android:textColor="@color/btn_data_text"
                     android:textSize="11.5sp"
+                    app:backgroundTint="@color/btn_data_bg"
                     app:cornerRadius="4dp" />
 
                 <TextView
@@ -276,7 +305,7 @@
                     android:layout_marginTop="2dp"
                     android:alpha="0.62"
                     android:paddingHorizontal="2dp"
-                    android:text="ZIP: база, настройки, лаунчер (+ Google Диск)"
+                    android:text="ZIP: база, правила, настройки и лаунчер"
                     android:textSize="9.5sp" />
             </LinearLayout>
 
@@ -289,7 +318,7 @@
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnRestoreBackup"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="match_parent"
                     android:layout_height="34dp"
                     android:insetLeft="0dp"
@@ -300,8 +329,10 @@
                     android:minHeight="0dp"
                     android:paddingHorizontal="6dp"
                     android:paddingVertical="0dp"
-                    android:text="Восстановить ZIP"
+                    android:text="Восстановить бэкап"
+                    android:textColor="@color/btn_data_text"
                     android:textSize="11.5sp"
+                    app:backgroundTint="@color/btn_data_bg"
                     app:cornerRadius="4dp" />
 
                 <TextView
@@ -310,7 +341,7 @@
                     android:layout_marginTop="2dp"
                     android:alpha="0.62"
                     android:paddingHorizontal="2dp"
-                    android:text="Возвращает базу и настройки из архива/Диска"
+                    android:text="Выбрать ZIP с Google Диска или из памяти"
                     android:textSize="9.5sp" />
             </LinearLayout>
         </LinearLayout>
@@ -318,7 +349,183 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnExportRules"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="34dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="0dp"
+                    android:text="Выгрузить правила"
+                    android:textColor="@color/btn_data_text"
+                    android:textSize="11.5sp"
+                    app:backgroundTint="@color/btn_data_bg"
+                    app:cornerRadius="4dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:alpha="0.62"
+                    android:paddingHorizontal="2dp"
+                    android:text="Сохранить JSON правил на Диск или локально"
+                    android:textSize="9.5sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnImportRules"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="34dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="0dp"
+                    android:text="Импортировать правила"
+                    android:textColor="@color/btn_data_text"
+                    android:textSize="10.5sp"
+                    app:backgroundTint="@color/btn_data_bg"
+                    app:cornerRadius="4dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:alpha="0.62"
+                    android:paddingHorizontal="2dp"
+                    android:text="Загрузить .json / .zip с Диска или из памяти"
+                    android:textSize="9.5sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnShowLog"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="match_parent"
+            android:layout_height="34dp"
+            android:layout_marginTop="6dp"
+            android:insetLeft="0dp"
+            android:insetTop="0dp"
+            android:insetRight="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:text="Выгрузить логи"
+            android:textColor="@color/btn_data_text"
+            android:textSize="11.5sp"
+            app:backgroundTint="@color/btn_data_bg"
+            app:cornerRadius="4dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:alpha="0.62"
+            android:paddingHorizontal="2dp"
+            android:text="Отправить ZIP с журналом событий на Google Диск (или в Downloads/UpReInst)"
+            android:textSize="9.5sp" />
+
+        <!-- Group 4: Доступы и авторизация (Neutral Outlined / Red Disconnect) -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Доступы и авторизация"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/driveStatusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:alpha="0.75"
+            android:textSize="11.5sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnDriveConnect"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_weight="1"
+                android:insetLeft="0dp"
+                android:insetTop="0dp"
+                android:insetRight="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="6dp"
+                android:paddingVertical="0dp"
+                android:text="Подключить Google Диск"
+                android:textSize="11.5sp"
+                app:cornerRadius="4dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnDriveGuide"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginStart="6dp"
+                android:insetLeft="0dp"
+                android:insetTop="0dp"
+                android:insetRight="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="0dp"
+                android:text="Инструкция"
+                android:textSize="11.5sp"
+                app:cornerRadius="4dp" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:alpha="0.62"
+            android:paddingHorizontal="2dp"
+            android:text="Выгружает бэкапы, правила, логи и снимки в папку UpReInst_Backups"
+            android:textSize="9.5sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
             android:orientation="horizontal">
 
             <LinearLayout
@@ -350,7 +557,7 @@
                     android:layout_marginTop="2dp"
                     android:alpha="0.62"
                     android:paddingHorizontal="2dp"
-                    android:text="Сохраняет куки входа для парсинга и снимков"
+                    android:text="Сохранить куки для поиска и скачивания модов"
                     android:textSize="9.5sp" />
             </LinearLayout>
 
@@ -362,7 +569,7 @@
                 android:orientation="vertical">
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnShowLog"
+                    android:id="@+id/btnOverlayPerm"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="match_parent"
                     android:layout_height="34dp"
@@ -374,8 +581,8 @@
                     android:minHeight="0dp"
                     android:paddingHorizontal="6dp"
                     android:paddingVertical="0dp"
-                    android:text="Лог событий"
-                    android:textSize="11.5sp"
+                    android:text="Разрешить поверх окон"
+                    android:textSize="11sp"
                     app:cornerRadius="4dp" />
 
                 <TextView
@@ -384,100 +591,17 @@
                     android:layout_marginTop="2dp"
                     android:alpha="0.62"
                     android:paddingHorizontal="2dp"
-                    android:text="Журнал проверок, ошибок Root, 4PDA и GPlay"
+                    android:text="Показать плавающую кнопку паузы во время очередей"
                     android:textSize="9.5sp" />
             </LinearLayout>
         </LinearLayout>
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="horizontal">
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnImportRules"
-                    style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="34dp"
-                    android:insetLeft="0dp"
-                    android:insetTop="0dp"
-                    android:insetRight="0dp"
-                    android:insetBottom="0dp"
-                    android:minWidth="0dp"
-                    android:minHeight="0dp"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="0dp"
-                    android:text="Импорт правил"
-                    android:textSize="11.5sp"
-                    app:cornerRadius="4dp" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:alpha="0.62"
-                    android:paddingHorizontal="2dp"
-                    android:text="Загружает .json / .zip с правилами поиска модов"
-                    android:textSize="9.5sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnExportRules"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="34dp"
-                    android:insetLeft="0dp"
-                    android:insetTop="0dp"
-                    android:insetRight="0dp"
-                    android:insetBottom="0dp"
-                    android:minWidth="0dp"
-                    android:minHeight="0dp"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="0dp"
-                    android:text="Экспорт правил"
-                    android:textSize="11.5sp"
-                    app:cornerRadius="4dp" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:alpha="0.62"
-                    android:paddingHorizontal="2dp"
-                    android:text="Сохраняет все активные правила в один JSON"
-                    android:textSize="9.5sp" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <TextView
-            android:id="@+id/statusSummary"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_status_pill"
-            android:padding="10dp"
-            android:textSize="11.5sp" />
-
-        <!-- Schedules -->
+        <!-- Group 5: Расписание и интервалы -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
-            android:text="Расписание (тихий режим)"
+            android:text="Расписание и интервалы"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -485,35 +609,35 @@
             android:id="@+id/switchAutoUpdate"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Автообновление через Root (увед. только при сбое)"
+            android:text="Обновлять автоматически по расписанию"
             android:textSize="12.5sp" />
 
         <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/switchWifiOnly"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Автообновление только по Wi-Fi"
+            android:text="Запускать автообновление только по Wi-Fi"
             android:textSize="12.5sp" />
 
         <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/switchChargingOnly"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Запуск по расписанию только на зарядке"
+            android:text="Запускать расписание только на зарядке"
             android:textSize="12.5sp" />
 
         <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/switchManualNotify"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Уведомлять о ручной ревизии (если не пусто)"
+            android:text="Уведомлять о списке ручной ревизии"
             android:textSize="12.5sp" />
 
         <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/switchAutoBackup"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Автобэкап локально + Google Диск"
+            android:text="Создавать автобэкап по расписанию"
             android:textSize="12.5sp" />
 
         <LinearLayout
@@ -532,8 +656,8 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:alpha="0.7"
-                    android:text="День недели запуска"
+                    android:alpha="0.72"
+                    android:text="День запуска"
                     android:textSize="10.5sp" />
 
                 <Spinner
@@ -551,8 +675,8 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:alpha="0.7"
-                    android:text="Время старта"
+                    android:alpha="0.72"
+                    android:text="Время запуска"
                     android:textSize="10.5sp" />
 
                 <com.google.android.material.button.MaterialButton
@@ -580,7 +704,7 @@
             android:layout_marginTop="2dp"
             android:alpha="0.62"
             android:paddingHorizontal="2dp"
-            android:text="Если условия (зарядка/сеть) не выполнены: ожидание до 15 мин, затем отложка на сутки (макс. 3 раза), потом уведомление."
+            android:text="При отсутствии условий задача ждёт до 15 мин, затем переносится на сутки (до 3 раз)"
             android:textSize="9.5sp" />
 
         <LinearLayout
@@ -594,18 +718,20 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:hint="Авто (нед.)"
-                app:boxCornerRadiusTopStart="4dp"
-                app:boxCornerRadiusTopEnd="4dp"
+                android:hint="Авто, нед."
+                app:boxCornerRadiusBottomEnd="4dp"
                 app:boxCornerRadiusBottomStart="4dp"
-                app:boxCornerRadiusBottomEnd="4dp">
+                app:boxCornerRadiusTopEnd="4dp"
+                app:boxCornerRadiusTopStart="4dp">
 
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/editAutoWeeks"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:imeOptions="actionDone"
                     android:inputType="number"
-                    android:textSize="13sp" />
+                    android:singleLine="true"
+                    android:textSize="12.5sp" />
             </com.google.android.material.textfield.TextInputLayout>
 
             <com.google.android.material.textfield.TextInputLayout
@@ -614,18 +740,20 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:hint="Ручн. (нед.)"
-                app:boxCornerRadiusTopStart="4dp"
-                app:boxCornerRadiusTopEnd="4dp"
+                android:hint="Ревизия, нед."
+                app:boxCornerRadiusBottomEnd="4dp"
                 app:boxCornerRadiusBottomStart="4dp"
-                app:boxCornerRadiusBottomEnd="4dp">
+                app:boxCornerRadiusTopEnd="4dp"
+                app:boxCornerRadiusTopStart="4dp">
 
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/editManualWeeks"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:imeOptions="actionDone"
                     android:inputType="number"
-                    android:textSize="13sp" />
+                    android:singleLine="true"
+                    android:textSize="12.5sp" />
             </com.google.android.material.textfield.TextInputLayout>
 
             <com.google.android.material.textfield.TextInputLayout
@@ -634,18 +762,20 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:hint="Бэкап (нед.)"
-                app:boxCornerRadiusTopStart="4dp"
-                app:boxCornerRadiusTopEnd="4dp"
+                android:hint="Бэкап, нед."
+                app:boxCornerRadiusBottomEnd="4dp"
                 app:boxCornerRadiusBottomStart="4dp"
-                app:boxCornerRadiusBottomEnd="4dp">
+                app:boxCornerRadiusTopEnd="4dp"
+                app:boxCornerRadiusTopStart="4dp">
 
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/editBackupWeeks"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:imeOptions="actionDone"
                     android:inputType="number"
-                    android:textSize="13sp" />
+                    android:singleLine="true"
+                    android:textSize="12.5sp" />
             </com.google.android.material.textfield.TextInputLayout>
 
             <com.google.android.material.textfield.TextInputLayout
@@ -654,18 +784,20 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:hint="Копий"
-                app:boxCornerRadiusTopStart="4dp"
-                app:boxCornerRadiusTopEnd="4dp"
+                android:hint="Хранить копий"
+                app:boxCornerRadiusBottomEnd="4dp"
                 app:boxCornerRadiusBottomStart="4dp"
-                app:boxCornerRadiusBottomEnd="4dp">
+                app:boxCornerRadiusTopEnd="4dp"
+                app:boxCornerRadiusTopStart="4dp">
 
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/editKeepCount"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:imeOptions="actionDone"
                     android:inputType="number"
-                    android:textSize="13sp" />
+                    android:singleLine="true"
+                    android:textSize="12.5sp" />
             </com.google.android.material.textfield.TextInputLayout>
         </LinearLayout>
 
@@ -674,26 +806,28 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:hint="Порог устаревания LLM, дн. (0 = как Авто/Руч.)"
-            app:boxCornerRadiusTopStart="4dp"
-            app:boxCornerRadiusTopEnd="4dp"
+            android:hint="Порог устаревания LLM, дн. (0 — по режиму)"
+            app:boxCornerRadiusBottomEnd="4dp"
             app:boxCornerRadiusBottomStart="4dp"
-            app:boxCornerRadiusBottomEnd="4dp">
+            app:boxCornerRadiusTopEnd="4dp"
+            app:boxCornerRadiusTopStart="4dp">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/editLlmStaleDays"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:imeOptions="actionDone"
                 android:inputType="number"
-                android:textSize="13sp" />
+                android:singleLine="true"
+                android:textSize="12.5sp" />
         </com.google.android.material.textfield.TextInputLayout>
 
-        <!-- Lawndesk & Overlay -->
+        <!-- Group 6: Установка, лаунчер и конвейер -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
-            android:text="Лаунчер и конвейер"
+            android:text="Установка, лаунчер и конвейер"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -701,7 +835,7 @@
             android:id="@+id/switchIncludeLawndesk"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Включать databases + shared_prefs лаунчера в ZIP"
+            android:text="Включать данные лаунчера в бэкап"
             android:textSize="12.5sp" />
 
         <LinearLayout
@@ -715,16 +849,18 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="2"
                 android:hint="Пакет лаунчера"
-                app:boxCornerRadiusTopStart="4dp"
-                app:boxCornerRadiusTopEnd="4dp"
+                app:boxCornerRadiusBottomEnd="4dp"
                 app:boxCornerRadiusBottomStart="4dp"
-                app:boxCornerRadiusBottomEnd="4dp">
+                app:boxCornerRadiusTopEnd="4dp"
+                app:boxCornerRadiusTopStart="4dp">
 
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/editLauncherPkg"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:textSize="13sp" />
+                    android:imeOptions="actionDone"
+                    android:singleLine="true"
+                    android:textSize="12.5sp" />
             </com.google.android.material.textfield.TextInputLayout>
 
             <com.google.android.material.textfield.TextInputLayout
@@ -733,18 +869,20 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:hint="Пауза (мс)"
-                app:boxCornerRadiusTopStart="4dp"
-                app:boxCornerRadiusTopEnd="4dp"
+                android:hint="Пауза возврата, мс"
+                app:boxCornerRadiusBottomEnd="4dp"
                 app:boxCornerRadiusBottomStart="4dp"
-                app:boxCornerRadiusBottomEnd="4dp">
+                app:boxCornerRadiusTopEnd="4dp"
+                app:boxCornerRadiusTopStart="4dp">
 
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/editReturnDelay"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:imeOptions="actionDone"
                     android:inputType="number"
-                    android:textSize="13sp" />
+                    android:singleLine="true"
+                    android:textSize="12.5sp" />
             </com.google.android.material.textfield.TextInputLayout>
         </LinearLayout>
 
@@ -752,112 +890,16 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:alpha="0.7"
-            android:text="Архитектура APK (для GitHub / автоподбора)"
-            android:textSize="11sp" />
+            android:alpha="0.72"
+            android:text="Предпочитаемая архитектура APK"
+            android:textSize="10.5sp" />
 
         <Spinner
             android:id="@+id/spinnerAbi"
             android:layout_width="match_parent"
-            android:layout_height="40dp" />
+            android:layout_height="38dp" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnOverlayPerm"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="34dp"
-            android:layout_marginTop="6dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:text="Право «Поверх других окон»"
-            android:textSize="11.5sp"
-            app:cornerRadius="4dp"
-            android:paddingHorizontal="6dp"
-            android:paddingVertical="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:insetLeft="0dp"
-            android:insetRight="0dp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:alpha="0.62"
-            android:paddingHorizontal="2dp"
-            android:text="Нужно для плавающей кнопки «Пауза / Стоп» во время очередей"
-            android:textSize="9.5sp" />
-
-        <!-- Google Drive -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:text="Google Диск"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/driveStatusText"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:alpha="0.75"
-            android:textSize="11.5sp" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:orientation="horizontal">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnDriveConnect"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="0dp"
-                android:layout_height="34dp"
-                android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="Подключить Диск"
-                android:textSize="12sp"
-                app:cornerRadius="4dp"
-                android:paddingHorizontal="6dp"
-                android:paddingVertical="0dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:insetLeft="0dp"
-                android:insetRight="0dp" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnDriveGuide"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:layout_marginStart="4dp"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="Инструкция"
-                android:textSize="12sp"
-                app:cornerRadius="4dp"
-                android:paddingHorizontal="6dp"
-                android:paddingVertical="0dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:insetLeft="0dp"
-                android:insetRight="0dp" />
-        </LinearLayout>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:alpha="0.62"
-            android:paddingHorizontal="2dp"
-            android:text="Выгружает ZIP-бэкапы в папку UpReInst_Backups на Google Диске"
-            android:textSize="9.5sp" />
-
-        <!-- Optional GitHub token -->
+        <!-- Group 7: Сеть и диагностика -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -869,22 +911,26 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="GitHub API (необязательно)"
+                android:text="Сеть и диагностика"
                 android:textSize="13sp"
                 android:textStyle="bold" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnGithubTokenGuide"
-                style="@style/Widget.Material3.Button.TextButton"
+                style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="wrap_content"
                 android:layout_height="30dp"
+                android:insetLeft="0dp"
                 android:insetTop="0dp"
+                android:insetRight="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
-                android:paddingHorizontal="8dp"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="0dp"
                 android:text="Инструкция"
-                android:textSize="11.5sp" />
+                android:textSize="11sp"
+                app:cornerRadius="4dp" />
         </LinearLayout>
 
         <com.google.android.material.textfield.TextInputLayout
@@ -892,17 +938,19 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:hint="Токен для повышения лимита API (ghp_... / github_pat_...)"
-            app:boxCornerRadiusTopStart="4dp"
-            app:boxCornerRadiusTopEnd="4dp"
+            android:hint="Токен GitHub API (ghp_... / github_pat_...)"
+            app:boxCornerRadiusBottomEnd="4dp"
             app:boxCornerRadiusBottomStart="4dp"
-            app:boxCornerRadiusBottomEnd="4dp">
+            app:boxCornerRadiusTopEnd="4dp"
+            app:boxCornerRadiusTopStart="4dp">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/editGithubToken"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:imeOptions="actionDone"
                 android:inputType="textPassword"
+                android:singleLine="true"
                 android:textSize="12.5sp" />
         </com.google.android.material.textfield.TextInputLayout>
 
@@ -912,48 +960,15 @@
             android:layout_marginTop="2dp"
             android:alpha="0.62"
             android:paddingHorizontal="2dp"
-            android:text="Без токена лимит GitHub — 60 запросов/час (при частых проверках будет HTTP 403). С токеном — 5000/час, права (scopes) не нужны."
+            android:text="Повышает лимит GitHub API с 60 до 5000 запросов в час; права (scopes) не нужны"
             android:textSize="9.5sp" />
-
-        <!-- Detailed logging -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:text="Логирование"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-
-        <com.google.android.material.materialswitch.MaterialSwitch
-            android:id="@+id/switchDetailedLogging"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Подробный лог (хранится 3 мес., до 32 МБ)"
-            android:textSize="12.5sp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="1dp"
-            android:alpha="0.62"
-            android:paddingHorizontal="2dp"
-            android:text="Пишет HTTP/прокси/парсинг/Root по дням. Экспорт в ZIP через кнопку «Лог событий»."
-            android:textSize="9.5sp" />
-
-        <!-- SOCKS5 Proxy -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:text="SOCKS5 прокси"
-            android:textSize="13sp"
-            android:textStyle="bold" />
 
         <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/switchSocks5Enabled"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Использовать SOCKS5 прокси"
+            android:layout_marginTop="6dp"
+            android:text="Использовать прокси SOCKS5"
             android:textSize="12.5sp" />
 
         <LinearLayout
@@ -967,7 +982,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="2"
-                android:hint="Хост (по умолч. 127.0.0.1)"
+                android:hint="Хост прокси (127.0.0.1)"
                 app:boxCornerRadiusBottomEnd="4dp"
                 app:boxCornerRadiusBottomStart="4dp"
                 app:boxCornerRadiusTopEnd="4dp"
@@ -977,6 +992,8 @@
                     android:id="@+id/editSocks5Host"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:imeOptions="actionDone"
+                    android:singleLine="true"
                     android:textSize="12.5sp" />
             </com.google.android.material.textfield.TextInputLayout>
 
@@ -986,7 +1003,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:hint="Порт"
+                android:hint="Порт прокси"
                 app:boxCornerRadiusBottomEnd="4dp"
                 app:boxCornerRadiusBottomStart="4dp"
                 app:boxCornerRadiusTopEnd="4dp"
@@ -996,7 +1013,9 @@
                     android:id="@+id/editSocks5Port"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:imeOptions="actionDone"
                     android:inputType="number"
+                    android:singleLine="true"
                     android:textSize="12.5sp" />
             </com.google.android.material.textfield.TextInputLayout>
         </LinearLayout>
@@ -1012,7 +1031,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:hint="Логин (необязательно)"
+                android:hint="Логин прокси"
                 app:boxCornerRadiusBottomEnd="4dp"
                 app:boxCornerRadiusBottomStart="4dp"
                 app:boxCornerRadiusTopEnd="4dp"
@@ -1022,6 +1041,8 @@
                     android:id="@+id/editSocks5User"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:imeOptions="actionDone"
+                    android:singleLine="true"
                     android:textSize="12.5sp" />
             </com.google.android.material.textfield.TextInputLayout>
 
@@ -1031,7 +1052,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:hint="Пароль (необязательно)"
+                android:hint="Пароль прокси"
                 app:boxCornerRadiusBottomEnd="4dp"
                 app:boxCornerRadiusBottomStart="4dp"
                 app:boxCornerRadiusTopEnd="4dp"
@@ -1041,7 +1062,9 @@
                     android:id="@+id/editSocks5Pass"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:imeOptions="actionDone"
                     android:inputType="textPassword"
+                    android:singleLine="true"
                     android:textSize="12.5sp" />
             </com.google.android.material.textfield.TextInputLayout>
         </LinearLayout>
@@ -1052,37 +1075,31 @@
             android:layout_marginTop="2dp"
             android:alpha="0.62"
             android:paddingHorizontal="2dp"
-            android:text="Для Telegram — принудительно. Для остальных — фоллбэк при таймауте / отказе соединения."
+            android:text="Для Telegram — принудительно; для остальных источников — резерв при сбое сети"
             android:textSize="9.5sp" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnSaveSettings"
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchDetailedLogging"
             android:layout_width="match_parent"
-            android:layout_height="34dp"
-            android:layout_marginTop="12dp"
-            android:text="Сохранить настройки"
-            app:cornerRadius="4dp"
-            android:paddingHorizontal="6dp"
-            android:paddingVertical="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:insetLeft="0dp"
-            android:insetRight="0dp" />
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Вести подробный журнал событий"
+            android:textSize="12.5sp" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="1dp"
             android:alpha="0.62"
-            android:gravity="center"
-            android:text="Применяет поля выше и обновляет фоновое расписание"
+            android:paddingHorizontal="2dp"
+            android:text="Авторотация: последние 90 дней, до 32 МБ. Текстовые поля сохраняются по кнопке «Готово» или при уходе с вкладки."
             android:textSize="9.5sp" />
 
         <TextView
             android:id="@+id/versionFooter"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="12dp"
             android:alpha="0.55"
             android:gravity="center"
             android:textSize="11sp" />

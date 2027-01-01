@@ -14,6 +14,7 @@ object Notifier {
     const val CH_AUTO_ERRORS = "auto_update_errors"
     const val CH_MANUAL_REVIEW = "manual_review"
     const val CH_QUEUE = "reinstall_queue"
+    const val CH_ACTIVE_OP = "active_operation"
 
     private const val ID_AUTO_ERR = 1001
     private const val ID_MANUAL = 1002
@@ -21,6 +22,7 @@ object Notifier {
     private const val ID_SKIP_AUTO = 1004
     private const val ID_SKIP_MANUAL = 1005
     private const val ID_SKIP_BACKUP = 1006
+    private const val ID_ACTIVE_OP = 1007
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -45,6 +47,42 @@ object Notifier {
                 NotificationManager.IMPORTANCE_LOW
             ).apply { description = "Кнопка паузы конвейера переустановки" }
         )
+        nm.createNotificationChannel(
+            NotificationChannel(
+                CH_ACTIVE_OP,
+                "Текущие операции",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Прогресс активной проверки, установки или бэкапа"
+                setShowBadge(false)
+            }
+        )
+    }
+
+    fun showOperationProgress(context: Context, title: String, text: String, done: Int, total: Int) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            context, ID_ACTIVE_OP, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = NotificationCompat.Builder(context, CH_ACTIVE_OP)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setProgress(if (total > 0) total else 0, done.coerceAtLeast(0), total <= 0)
+            .setContentIntent(pi)
+            .build()
+        nm.notify(ID_ACTIVE_OP, notif)
+    }
+
+    fun cancelOperationProgress(context: Context) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel(ID_ACTIVE_OP)
     }
 
     fun notifyAutoUpdateFailures(context: Context, failures: List<Pair<String, String>>) {

@@ -139,7 +139,13 @@ class DeviceSyncManager(
 
                 if (changed) {
                     val caughtUp = existing.latestVersion.isNotBlank() &&
-                        !ru.evilraider.upreinst.util.VersionComparator.isNewer(existing.latestVersion, verName)
+                        !ru.evilraider.upreinst.util.VersionComparator.isReleaseNewer(
+                            candidateVersion = existing.latestVersion,
+                            installedVersion = verName,
+                            releaseEpochMs = existing.lastReleaseEpochMs,
+                            installedUpdatedAtEpochMs = pkgLastUpdateMs,
+                            installedVersionCode = verCode
+                        )
                     val clearManual = existing.isExcluded || resolvedUnknown ||
                         (caughtUp && !existing.upstreamUpdateAvailable && !nextPlayAutoOff && existing.lastError.isBlank())
                     val rec = existing.copy(
@@ -329,7 +335,13 @@ class DeviceSyncManager(
             } else existing.sourceUrl
             val resolved = existing.sourceType == SourceType.UNKNOWN && newSource != SourceType.UNKNOWN
             val caughtUp = existing.latestVersion.isNotBlank() &&
-                !ru.evilraider.upreinst.util.VersionComparator.isNewer(existing.latestVersion, verName)
+                !ru.evilraider.upreinst.util.VersionComparator.isReleaseNewer(
+                    candidateVersion = existing.latestVersion,
+                    installedVersion = verName,
+                    releaseEpochMs = existing.lastReleaseEpochMs,
+                    installedUpdatedAtEpochMs = lastUpdateMs,
+                    installedVersionCode = verCode
+                )
             val clearManual = resolved || (caughtUp && !existing.upstreamUpdateAvailable && !existing.isPlayAutoUpdateOff && existing.lastError.isBlank())
             db.upsert(
                 existing.copy(

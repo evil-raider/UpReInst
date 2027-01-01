@@ -121,7 +121,10 @@ class BackupManager(
             } else {
                 driveErr = dRes.exceptionOrNull()?.message
                 AppLog.log("Backup", "Drive upload failed: $driveErr")
+                ExportStorage.mirrorToPublicDownloads(context, zipFile, "application/zip")
             }
+        } else {
+            ExportStorage.mirrorToPublicDownloads(context, zipFile, "application/zip")
         }
 
         BackupResult(

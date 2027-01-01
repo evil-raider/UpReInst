@@ -6,7 +6,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import androidx.core.widget.addTextChangedListener
@@ -146,23 +145,41 @@ class AppsFragment : Fragment() {
         b.swipeRefresh.setOnRefreshListener {
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
-                    val summary = withContext(Dispatchers.IO) {
-                        val sync = DeviceSyncManager(app, app.db).syncAll()
-                        UpdateEngine(app, app.db, app.settings).checkAll { done, total ->
-                            view?.post {
-                                if (_binding != null && total > 0) {
-                                    b.countLabel.text = "Проверка обновлений: $done / $total…"
-                                }
+                    val outcome = ru.evilraider.upreinst.util.OperationStatusManager.runOperation(
+                        context = app,
+                        opKey = "apps_refresh",
+                        startHeadline = "Синхронизация и проверка версий…",
+                        notifTitle = "UpReInst: проверка обновлений",
+                        showNotification = true,
+                        acquireWakeLock = false
+                    ) { reporter ->
+                        val sync = withContext(Dispatchers.IO) {
+                            DeviceSyncManager(app, app.db).syncAll()
+                        }
+                        reporter.log("Синхр.: +${sync.addedApps}, обн. ${sync.updatedApps}, KSU ${sync.syncedModules}")
+                        val all = withContext(Dispatchers.IO) {
+                            UpdateEngine(app, app.db, app.settings).checkAll { done, total ->
+                                reporter.update("Проверка версий: $done / $total…", done, total)
                             }
                         }
-                        sync
+                        val active = all.filterNot { it.isExcluded }
+                        val ready = active.count { it.hasAutoUpdateReady }
+                        val manual = active.count { it.shouldAppearInManualQueue() && it.lastError.isBlank() }
+                        val errs = active.count { it.lastError.isNotBlank() }
+                        ru.evilraider.upreinst.util.OperationStatusManager.lastAutoRefreshAtMs = System.currentTimeMillis()
+                        ru.evilraider.upreinst.util.OperationOutcome(
+                            headline = "Проверено: ${all.size} • Обнова: $ready • Проверь: $manual • Сбоев: $errs",
+                            hasError = errs > 0
+                        )
                     }
                     checkRootAsync()
-                    toast("+${summary.addedApps} / обн. ${summary.updatedApps} / модулей ${summary.syncedModules}")
+                    if (outcome.hasError) {
+                        ru.evilraider.upreinst.util.OperationStatusManager.postInfo(outcome.headline, isError = true)
+                    }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    toast("Ошибка обновления: ${e.message}")
+                    toast("Ошибка обновления: ${e.message}", isError = true)
                 } finally {
                     if (_binding != null) {
                         b.swipeRefresh.isRefreshing = false
@@ -335,14 +352,20 @@ class AppsFragment : Fragment() {
         }
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                toast("Проверяю и устанавливаю: ${rec.displayName}…")
-                val resultRes = withContext(Dispatchers.IO) {
-                    runCatching { UpdateEngine(app, app.db, app.settings).runFullCycleForRecord(rec) }
-                }
-                if (!isAdded || _binding == null) return@launch
-                resultRes.onSuccess { result ->
-                    toast("${rec.displayName}: ${result.message}")
-                    if (!result.installed && result.fourPdaCandidates.isNotEmpty()) {
+                ru.evilraider.upreinst.util.OperationStatusManager.runOperation(
+                    context = app,
+                    opKey = "quick:${rec.id}",
+                    startHeadline = "Проверка и установка: ${rec.displayName}…",
+                    notifTitle = rec.displayName,
+                    showNotification = true,
+                    acquireWakeLock = true
+                ) { reporter ->
+                    val result = withContext(Dispatchers.IO) {
+                        UpdateEngine(app, app.db, app.settings).runFullCycleForRecord(rec) { step ->
+                            reporter.update(step, logLine = step)
+                        }
+                    }
+                    if (isAdded && _binding != null && !result.installed && result.fourPdaCandidates.isNotEmpty()) {
                         FourPdaCandidatePicker.show(
                             requireContext(),
                             viewLifecycleOwner.lifecycleScope,
@@ -351,8 +374,10 @@ class AppsFragment : Fragment() {
                             result.fourPdaCandidates
                         )
                     }
-                }.onFailure { err ->
-                    toast("${rec.displayName}: ошибка ${err.message}")
+                    ru.evilraider.upreinst.util.OperationOutcome(
+                        headline = "${rec.displayName}: ${result.message}",
+                        hasError = !result.success && !result.installed
+                    )
                 }
             } finally {
                 inFlightQuickRunIds.remove(rec.id)
@@ -489,8 +514,11 @@ class AppsFragment : Fragment() {
         b.countLabel.text = "Показано: ${sorted.size} из $activeTotal$exclHint • потяни вниз для проверки"
     }
 
-    private fun toast(msg: String) {
-        if (isAdded) Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
+    private fun toast(msg: String, isError: Boolean = false) {
+        ru.evilraider.upreinst.util.OperationStatusManager.postInfo(
+            msg,
+            isError = isError || msg.startsWith("Ошибка", ignoreCase = true)
+        )
     }
 
     override fun onDestroyView() {

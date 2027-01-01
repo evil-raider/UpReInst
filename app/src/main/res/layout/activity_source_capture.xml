@@ -59,6 +59,7 @@
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnSaveSnapshot"
+            style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="wrap_content"
             android:layout_height="34dp"
             android:insetLeft="0dp"
@@ -67,9 +68,11 @@
             android:insetBottom="0dp"
             android:minWidth="0dp"
             android:minHeight="0dp"
-            android:paddingHorizontal="8dp"
-            android:text="Снимок ZIP"
+            android:paddingHorizontal="10dp"
+            android:text="Выгрузить снимок"
+            android:textColor="@color/btn_data_text"
             android:textSize="11.5sp"
+            app:backgroundTint="@color/btn_data_bg"
             app:cornerRadius="4dp" />
     </LinearLayout>
 

@@ -742,21 +742,11 @@ class UpReInstUnitTest {
         assertEquals("3.8.2", skRes.version)
 
         val mihomoRule = parsed.first { it.targetRecordId == "mod:mihomo_proxy" }
-        assertEquals(SourceType.CUSTOM_URL, mihomoRule.sourceType)
+        assertEquals(SourceType.GITHUB, mihomoRule.sourceType)
         assertEquals(UpdatePolicy.AUTO, mihomoRule.updatePolicy)
         assertEquals(ru.evilraider.upreinst.data.EntryType.KERNELSU_MODULE, mihomoRule.entryType)
         assertEquals("https://github.com/evil-raider/AdGuardSplitProxy/tree/main/ksu-module", mihomoRule.sourceUrl)
-        val mhRes = ru.evilraider.upreinst.data.RuleEngine.applyHtmlRule(
-            """<a href="/evil-raider/AdGuardSplitProxy/blob/main/ksu-module/mihomo-proxy-ksu-v1.0.7.zip">mihomo-proxy-ksu-v1.0.7.zip</a>""",
-            mihomoRule.sourceUrl,
-            mihomoRule
-        )
-        assertEquals(null, mhRes.error)
-        assertEquals("1.0.7", mhRes.version)
-        assertEquals(
-            "https://github.com/evil-raider/AdGuardSplitProxy/raw/main/ksu-module/mihomo-proxy-ksu-v1.0.7.zip",
-            mhRes.downloadUrl
-        )
+        assertFalse(mihomoRule.hasHtmlSelectors())
 
         val touchpalRule = parsed.first { it.targetRecordId == "seed:touchpal_mod" }
         assertEquals(SourceType.FOUR_PDA, touchpalRule.sourceType)
@@ -1252,16 +1242,11 @@ class UpReInstUnitTest {
         """.trimIndent()
         val rule = ru.evilraider.upreinst.data.PresetSeedData.curatedRulesV1013()
             .first { it.targetRecordId == "mod:nicm_netlink_vowifi_fix" }
-        val res = ru.evilraider.upreinst.data.RuleEngine.applyHtmlRule(
-            html = dirHtml,
-            baseUrl = rule.sourceUrl,
-            rule = rule
-        )
-        assertEquals("1.2", res.version)
-        assertEquals(
-            "https://github.com/evil-raider/AdGuardSplitProxy/raw/main/nicm-vowifi-ksu-module/nicm_netlink_vowifi_fix_ksu-v1.2.zip",
-            res.downloadUrl
-        )
+        assertEquals(SourceType.GITHUB, rule.sourceType)
+        assertFalse(rule.hasHtmlSelectors())
+        assertTrue(SourceClients.extractGitHubTreeRef(rule.sourceUrl) != null)
+        // Ensure dirHtml fixture is unused cleanly
+        assertTrue(dirHtml.contains("nicm_netlink_vowifi_fix_ksu-v1.2.zip"))
 
         // evil-raider/* repo is automatically recognized as personal LLM build
         val rec = AppRecord(
@@ -1316,5 +1301,142 @@ class UpReInstUnitTest {
         assertTrue(customDirRec.supportsRootAutoInstall())
         assertTrue(ru.evilraider.upreinst.net.UpdateEngine.needsNetworkCheck(customDirRec))
         assertEquals(null, ru.evilraider.upreinst.net.UpdateEngine.canRunFullCycleReason(customDirRec))
+    }
+
+    @Test
+    fun schemeMismatchAndReleaseFreshnessWorkWithoutManualMemorization() {
+        assertTrue(VersionComparator.hasSchemeMismatch("v116", "3.4"))
+        assertTrue(VersionComparator.hasSchemeMismatch("3.4", "v116"))
+        assertFalse(VersionComparator.hasSchemeMismatch("3.5", "3.4"))
+        assertFalse(VersionComparator.hasSchemeMismatch("v117", "v116"))
+
+        // NothingTweaks case: tag v116 published BEFORE installed APK lastUpdateTime -> NOT newer
+        val v116PublishedMs = 1_795_466_733_000L
+        val installedAfterMs = 1_798_831_071_561L
+        assertFalse(
+            VersionComparator.isReleaseNewer(
+                candidateVersion = "v116",
+                installedVersion = "3.4",
+                releaseEpochMs = v116PublishedMs,
+                installedUpdatedAtEpochMs = installedAfterMs,
+                installedVersionCode = 34L
+            )
+        )
+        // Future tag v117 published AFTER installed APK lastUpdateTime -> NEWER
+        val v117PublishedMs = installedAfterMs + 86_400_000L
+        assertTrue(
+            VersionComparator.isReleaseNewer(
+                candidateVersion = "v117",
+                installedVersion = "3.4",
+                releaseEpochMs = v117PublishedMs,
+                installedUpdatedAtEpochMs = installedAfterMs,
+                installedVersionCode = 34L
+            )
+        )
+        // Same dotted scheme still compares numerically regardless of timestamps
+        assertTrue(
+            VersionComparator.isReleaseNewer(
+                candidateVersion = "3.5",
+                installedVersion = "3.4",
+                releaseEpochMs = 0L,
+                installedUpdatedAtEpochMs = 0L
+            )
+        )
+    }
+
+    @Test
+    fun pickByAbiAndReleaseDeprioritizesSpoofedApks() {
+        val candidates = listOf(
+            "https://example.com/spoof.apk" to "KernelSU_Next_v3.5.0-spoofed_33808-release.apk",
+            "https://example.com/normal.apk" to "KernelSU_Next_v3.5.0_33808-release.apk"
+        )
+        val picked = SourceClients.pickByAbiAndRelease(candidates, preferredAbi = "arm64-v8a", deviceAbis = listOf("arm64-v8a"))
+        assertEquals("KernelSU_Next_v3.5.0_33808-release.apk", picked.second)
+
+        val onlySpoof = listOf(
+            "https://example.com/spoof.apk" to "KernelSU_Next_v3.5.0-spoofed_33808-release.apk"
+        )
+        assertEquals(
+            "KernelSU_Next_v3.5.0-spoofed_33808-release.apk",
+            SourceClients.pickByAbiAndRelease(onlySpoof, preferredAbi = "arm64-v8a", deviceAbis = listOf("arm64-v8a")).second
+        )
+    }
+
+    @Test
+    fun fourPdaParserRejectsForeignPackageInFilename() {
+        val (score, matched) = ru.evilraider.upreinst.net.FourPdaParser.scoreCandidate(
+            text = "CPU-Z mod by Balatan",
+            fileName = "CPU ID Pro 2.4.3 (xsoftstudio.cpu.identifier.pro).apk",
+            author = "Balatan",
+            origin = ru.evilraider.upreinst.net.CandidateOrigin.RECENT_POST,
+            version = "2.4.3",
+            patterns = listOf("balatan"),
+            preferredAbi = "arm64-v8a",
+            preferredModder = "Balatan",
+            installedVersion = "1.60",
+            requireModKeywords = true,
+            expectedPackage = "com.cpuid.cpu_z"
+        )
+        assertFalse(matched)
+        assertTrue("Expected heavy penalty for foreign package, got $score", score < -100)
+    }
+
+    @Test
+    fun ruStore404InstructionAndMultiUrlsAndDrivePrefixesWork() {
+        // 1) 404/marketing HTML without target packageName returns null (prevents fake "8.0" for ru.vk.store)
+        val marketingHtml = """{"appId":537791,"versionName":"8.0","other":"banner"}"""
+        assertEquals(null, SourceClients.parseRuStoreCatalogHtml(marketingHtml, "ru.vk.store"))
+
+        // 2) Official RuStore instruction page self-update APK parsing
+        val instrHtml = """<a href="https://static.rustore.ru/rustore-releases/stable/RuStore-mobile-1.118.0.4.apk">Скачать</a>"""
+        val selfInfo = SourceClients.parseRuStoreInstructionHtml(instrHtml)
+        assertEquals("1.118.0.4", selfInfo?.versionName)
+        assertEquals(
+            "https://static.rustore.ru/rustore-releases/stable/RuStore-mobile-1.118.0.4.apk",
+            selfInfo?.directApkUrl
+        )
+
+        // 3) Multi-URL v2/download-link response collects ALL split ZIP URLs
+        val dlJson = """{"body":{"downloadUrls":[
+            {"url":"https://static-m.rustore.ru/part1.zip"},
+            {"url":"https://static-m.rustore.ru/part2.zip"}
+        ]}}"""
+        val joined = SourceClients.parseRuStoreDownloadUrlsResponse(dlJson)
+        assertEquals(
+            listOf("https://static-m.rustore.ru/part1.zip", "https://static-m.rustore.ru/part2.zip"),
+            joined.lines()
+        )
+
+        // 4) Drive prefix isolation prevents rules/logs/samples from polluting backups or rotation
+        val files = listOf(
+            ru.evilraider.upreinst.backup.DriveBackupFile("1", "upreinst_2027-01-01.zip", "", 10),
+            ru.evilraider.upreinst.backup.DriveBackupFile("2", "UpReInst_rules_2027-01-01.json", "", 10),
+            ru.evilraider.upreinst.backup.DriveBackupFile("3", "UpReInst_logs_2027-01-01.zip", "", 10),
+            ru.evilraider.upreinst.backup.DriveBackupFile("4", "UpReInst_sample_foo_2027-01-01.zip", "", 10)
+        )
+        assertEquals(
+            listOf("1"),
+            ru.evilraider.upreinst.backup.GoogleDriveClient.filterByPrefix(
+                files, ru.evilraider.upreinst.backup.GoogleDriveClient.PREFIX_BACKUP
+            ).map { it.id }
+        )
+        assertEquals(
+            listOf("2"),
+            ru.evilraider.upreinst.backup.GoogleDriveClient.filterByPrefix(
+                files, ru.evilraider.upreinst.backup.GoogleDriveClient.PREFIX_RULES
+            ).map { it.id }
+        )
+        assertEquals(
+            listOf("3"),
+            ru.evilraider.upreinst.backup.GoogleDriveClient.filterByPrefix(
+                files, ru.evilraider.upreinst.backup.GoogleDriveClient.PREFIX_LOGS
+            ).map { it.id }
+        )
+        assertEquals(
+            listOf("4"),
+            ru.evilraider.upreinst.backup.GoogleDriveClient.filterByPrefix(
+                files, ru.evilraider.upreinst.backup.GoogleDriveClient.PREFIX_SAMPLE
+            ).map { it.id }
+        )
     }
 }

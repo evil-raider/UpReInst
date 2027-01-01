@@ -93,6 +93,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         val migV105Done = getKvString("mig_v105_4pda_mods") == "1"
         val migV1012Done = getKvString("mig_v1012_gp_and_seeds") == "1"
         val migV1013Done = getKvString("mig_v1013_rules_and_fixes") == "1"
+        val migV1025Done = getKvString("mig_v1025_cleanups") == "1"
         val current = getAllRecordsInternal()
         val byPkgLower = current.filter { it.packageOrModuleId.isNotBlank() }
             .associateBy { it.packageOrModuleId.lowercase() }
@@ -279,6 +280,60 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
             }
         }
 
+        if (!migV1025Done) {
+            val working = current.filterNot { it.id in toDelete }.map { toUpsert[it.id] ?: it }
+            for (rec in working) {
+                var patched = rec
+                if (patched.packageOrModuleId.equals("ru.vk.store", ignoreCase = true) && patched.latestVersion == "8.0") {
+                    patched = patched.copy(latestVersion = "", needsManualReview = false, manualReason = "")
+                }
+                if (patched.packageOrModuleId.equals("com.cpuid.cpu_z", ignoreCase = true)) {
+                    val badErr = patched.lastError.contains("xsoftstudio.cpu.identifier.pro", ignoreCase = true)
+                    patched = patched.copy(
+                        assetRegex = "cpu[-_\\s+]*z.*balatan|balatan.*cpu[-_\\s+]*z",
+                        assetRegex2 = "cpu[-_\\s+]*z",
+                        assetRegex3 = "",
+                        preferredModder = "Balatan",
+                        latestAssetUrl = if (badErr) "" else patched.latestAssetUrl,
+                        latestVersion = if (badErr) "" else patched.latestVersion,
+                        hasAutoUpdateReady = if (badErr) false else patched.hasAutoUpdateReady,
+                        lastError = if (badErr) "" else patched.lastError,
+                        customRule = patched.customRule?.copy(
+                            assetRegex = "cpu[-_\\s+]*z.*balatan|balatan.*cpu[-_\\s+]*z",
+                            assetRegex2 = "cpu[-_\\s+]*z",
+                            assetRegex3 = "",
+                            preferModder = "Balatan"
+                        )
+                    )
+                }
+                if (patched.packageOrModuleId.equals("com.rifsxd.ksunext", ignoreCase = true) &&
+                    patched.latestAssetUrl.contains("spoof", ignoreCase = true)
+                ) {
+                    patched = patched.copy(
+                        latestAssetUrl = "",
+                        lastError = "",
+                        hasAutoUpdateReady = false
+                    )
+                }
+                if (ru.evilraider.upreinst.net.SourceClients.extractGitHubTreeRef(patched.sourceUrl) != null) {
+                    val cleanedRule = patched.customRule?.copy(
+                        sourceType = SourceType.GITHUB,
+                        versionRegex = "",
+                        downloadUrlRegex = "",
+                        postUrlRegex = ""
+                    )
+                    patched = patched.copy(
+                        sourceType = SourceType.GITHUB,
+                        customRule = cleanedRule
+                    )
+                }
+                if (patched != rec) {
+                    toUpsert[patched.id] = patched
+                    changed = true
+                }
+            }
+        }
+
         if (changed) {
             val db = writableDatabase
             db.beginTransaction()
@@ -307,6 +362,9 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         }
         if (!migV1013Done) {
             putKvString("mig_v1013_rules_and_fixes", "1")
+        }
+        if (!migV1025Done) {
+            putKvString("mig_v1025_cleanups", "1")
         }
     }
 

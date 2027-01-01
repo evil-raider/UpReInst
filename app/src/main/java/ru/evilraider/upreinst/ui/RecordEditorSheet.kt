@@ -7,9 +7,10 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
-import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
@@ -26,6 +27,8 @@ import ru.evilraider.upreinst.databinding.SheetEditRecordBinding
 import ru.evilraider.upreinst.net.SourceClients
 import ru.evilraider.upreinst.net.UpdateEngine
 import ru.evilraider.upreinst.util.LinkLauncher
+import ru.evilraider.upreinst.util.OperationOutcome
+import ru.evilraider.upreinst.util.OperationStatusManager
 import java.util.UUID
 
 class RecordEditorSheet : BottomSheetDialogFragment() {
@@ -174,7 +177,7 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
                 val url = formRec.effectiveOpenUrl().ifBlank { "https://4pda.to/forum/" }
                 startActivity(SourceCaptureActivity.createIntent(requireContext(), formRec.id, url))
             }
-            b.btnSheetDefer.text = if (rec.deferredUntilManualCycle) "Вернуть" else "Отложить"
+            b.btnSheetDefer.text = if (rec.deferredUntilManualCycle) "Вернуть в очередь" else "Отложить проверку"
             if (UpdateEngine.canRunFullCycleReason(rec) != null) {
                 b.btnSheetRunCycle.alpha = 0.45f
             }
@@ -188,39 +191,58 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
                 existing = updatedInput
                 app.db.upsert(updatedInput)
                 initialSnapshot = captureFormSnapshot()
-                b.btnSheetRunCycle.isEnabled = false
+                val btnSnap = ButtonProgressHelper.start(b.btnSheetRunCycle, "Выполнение…")
                 viewLifecycleOwner.lifecycleScope.launch {
-                    toast("Проверяю и устанавливаю…")
-                    val resultRes = withContext(Dispatchers.IO) {
-                        runCatching { UpdateEngine(app, app.db, app.settings).runFullCycleForRecord(updatedInput) }
-                    }
-                    if (!isAdded || _binding == null) return@launch
-                    b.btnSheetRunCycle.isEnabled = true
-                    resultRes.onFailure { err ->
-                        toast("Ошибка: ${err.message}")
-                    }.onSuccess { result ->
-                        existing = result.record
-                        toast(result.message)
-                        if (result.installed) {
-                            allowCloseWithoutPrompt = true
-                            dismissAllowingStateLoss()
-                        } else if (result.fourPdaCandidates.isNotEmpty()) {
-                            FourPdaCandidatePicker.show(
-                                requireContext(),
-                                viewLifecycleOwner.lifecycleScope,
-                                app,
-                                result.record,
-                                result.fourPdaCandidates
-                            ) {
-                                if (isAdded) {
+                    val outcome = try {
+                        OperationStatusManager.runOperation(
+                            context = app,
+                            opKey = "sheet:${updatedInput.id}",
+                            startHeadline = "Проверка и установка: ${updatedInput.displayName}…",
+                            notifTitle = updatedInput.displayName,
+                            showNotification = true,
+                            acquireWakeLock = true
+                        ) { reporter ->
+                            val result = withContext(Dispatchers.IO) {
+                                UpdateEngine(app, app.db, app.settings).runFullCycleForRecord(updatedInput) { step ->
+                                    reporter.update(step, logLine = step)
+                                }
+                            }
+                            if (isAdded && _binding != null) {
+                                existing = result.record
+                                if (result.installed) {
+                                    allowCloseWithoutPrompt = true
+                                    dismissAllowingStateLoss()
+                                } else if (result.fourPdaCandidates.isNotEmpty()) {
+                                    FourPdaCandidatePicker.show(
+                                        requireContext(),
+                                        viewLifecycleOwner.lifecycleScope,
+                                        app,
+                                        result.record,
+                                        result.fourPdaCandidates
+                                    ) {
+                                        if (isAdded) {
+                                            allowCloseWithoutPrompt = true
+                                            dismissAllowingStateLoss()
+                                        }
+                                    }
+                                } else if (result.success) {
                                     allowCloseWithoutPrompt = true
                                     dismissAllowingStateLoss()
                                 }
                             }
-                        } else if (result.success) {
-                            allowCloseWithoutPrompt = true
-                            dismissAllowingStateLoss()
+                            OperationOutcome(
+                                headline = "${updatedInput.displayName}: ${result.message}",
+                                hasError = !result.success && !result.installed
+                            )
                         }
+                    } finally {
+                        if (_binding != null && isAdded) {
+                            ButtonProgressHelper.stop(b.btnSheetRunCycle, btnSnap)
+                        }
+                    }
+                    if (_binding != null && isAdded && outcome.hasError) {
+                        b.sheetLiveStatus.visibility = View.VISIBLE
+                        b.sheetLiveStatus.text = outcome.headline
                     }
                 }
             }
@@ -257,6 +279,18 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
         }
 
         b.btnSheetSave.setOnClickListener { saveAndClose() }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                OperationStatusManager.state.collect { state ->
+                    if (_binding == null) return@collect
+                    if (state.isRunning && (state.opKey.startsWith("sheet:") || state.opKey.startsWith("4pda:"))) {
+                        b.sheetLiveStatus.visibility = View.VISIBLE
+                        b.sheetLiveStatus.text = state.headline
+                    }
+                }
+            }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -309,14 +343,14 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             return
         }
         val targetBtn = if (isPlay) b.btnProbePlay else b.btnProbeRuStore
-        targetBtn.isEnabled = false
+        val btnSnap = ButtonProgressHelper.start(targetBtn, "Поиск…")
         toast(if (isPlay) "Ищу $pkg в Google Play…" else "Ищу $pkg в RuStore…")
 
         viewLifecycleOwner.lifecycleScope.launch {
             if (isPlay) {
                 val res = withContext(Dispatchers.IO) { SourceClients.probeGooglePlay(pkg) }
                 if (!isAdded || _binding == null) return@launch
-                targetBtn.isEnabled = true
+                ButtonProgressHelper.stop(targetBtn, btnSnap)
                 res.onSuccess { info ->
                     val playUrl = "https://play.google.com/store/apps/details?id=$pkg"
                     val msg = buildString {
@@ -350,7 +384,7 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
             } else {
                 val res = withContext(Dispatchers.IO) { SourceClients.fetchRuStoreInfo(pkg) }
                 if (!isAdded || _binding == null) return@launch
-                targetBtn.isEnabled = true
+                ButtonProgressHelper.stop(targetBtn, btnSnap)
                 res.onSuccess { info ->
                     val rsUrl = "https://www.rustore.ru/catalog/app/$pkg"
                     val dateStr = if (info.updatedAtEpochMs > 0L) {
@@ -541,7 +575,12 @@ class RecordEditorSheet : BottomSheetDialogFragment() {
     }
 
     private fun toast(msg: String) {
-        if (isAdded) Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
+        val isErr = msg.startsWith("Ошибка", ignoreCase = true) || msg.startsWith("Не ", ignoreCase = true)
+        if (_binding != null && isAdded) {
+            b.sheetLiveStatus.visibility = View.VISIBLE
+            b.sheetLiveStatus.text = msg
+        }
+        OperationStatusManager.postInfo(msg, isError = isErr)
     }
 
     override fun onDestroyView() {

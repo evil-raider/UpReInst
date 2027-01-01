@@ -46,22 +46,26 @@ object ApkInspector {
         if (isSingleApk) {
             return inspectSingleApk(pm, file)
         }
-        // Split-APK ZIP/APKS bundle: inspect base.apk (or first .apk inside)
+        // Split-APK ZIP/APKS bundle: try base.apk first, then largest entries until PackageManager parses one
         val tmpDir = File(file.parentFile ?: File("/tmp"), "inspect_${System.currentTimeMillis()}").apply { mkdirs() }
         return try {
-            var targetApk: File? = null
             ZipFile(file).use { zf ->
                 val entries = zf.entries().toList().filter { !it.isDirectory && it.name.endsWith(".apk", ignoreCase = true) }
-                val chosen = entries.firstOrNull { it.name.substringAfterLast('/').equals("base.apk", ignoreCase = true) }
-                    ?: entries.firstOrNull { it.name.contains("base", ignoreCase = true) }
-                    ?: entries.firstOrNull()
-                if (chosen != null) {
-                    val out = File(tmpDir, "base.apk")
+                val ordered = entries.sortedWith(
+                    compareByDescending<java.util.zip.ZipEntry> {
+                        it.name.substringAfterLast('/').equals("base.apk", ignoreCase = true)
+                    }.thenByDescending {
+                        it.name.contains("base", ignoreCase = true)
+                    }.thenByDescending { it.size }
+                )
+                for (chosen in ordered) {
+                    val out = File(tmpDir, "candidate.apk")
                     zf.getInputStream(chosen).use { input -> out.outputStream().use { input.copyTo(it) } }
-                    targetApk = out
+                    val meta = inspectSingleApk(pm, out)
+                    if (meta != null) return meta
                 }
             }
-            targetApk?.let { inspectSingleApk(pm, it) }
+            null
         } catch (_: Exception) {
             null
         } finally {

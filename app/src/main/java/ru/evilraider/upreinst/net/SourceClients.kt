@@ -47,7 +47,8 @@ data class RuStoreAppInfo(
     val versionName: String,
     val versionCode: Long = 0L,
     val updatedAtEpochMs: Long = 0L,
-    val appName: String = ""
+    val appName: String = "",
+    val directApkUrl: String = ""
 )
 
 data class GooglePlayProbeInfo(
@@ -537,6 +538,7 @@ object SourceClients {
     private val X86_64_REGEX = Regex("""(?i)(x86[-_]?64|amd64|(?<![a-z0-9])x64(?![a-z0-9]))""")
     private val X86_32_REGEX = Regex("""(?i)(x86(?![-_]?64)|i[36]86)""")
     private val UNIVERSAL_REGEX = Regex("""(?i)(universal|noarch|fat|all[-_.]?abi|multi)""")
+    private val SPOOF_REGEX = Regex("""(?i)(?:^|[-_.\s])spoof(?:ed)?(?:$|[-_.\s])""")
 
     fun pickBestAsset(
         assets: JSONArray,
@@ -600,6 +602,8 @@ object SourceClients {
             .ifEmpty { candidates }
         val nonUnsigned = nonDebug.filterNot { it.second.contains("unsigned", ignoreCase = true) }
             .ifEmpty { nonDebug }
+        val nonSpoofed = nonUnsigned.filterNot { SPOOF_REGEX.containsMatchIn(it.second) }
+            .ifEmpty { nonUnsigned }
 
         val targetOrder: List<String> = when (preferredAbi.lowercase()) {
             "arm64-v8a", "arm64", "armv8" -> listOf("arm64-v8a", "universal")
@@ -628,17 +632,17 @@ object SourceClients {
 
         // 1. Exact/alias match following priority order (e.g., arm64-v8a / armv8 / aarch64)
         for (abi in targetOrder) {
-            val hit = nonUnsigned.firstOrNull { matchesAbi(it.second, abi) }
+            val hit = nonSpoofed.firstOrNull { matchesAbi(it.second, abi) }
             if (hit != null) return hit
         }
 
         // 2. Architecture-neutral file (no foreign ABI tag in name)
-        val neutral = nonUnsigned.firstOrNull { !hasAnyKnownAbi(it.second) }
+        val neutral = nonSpoofed.firstOrNull { !hasAnyKnownAbi(it.second) }
         if (neutral != null) return neutral
 
         // 3. Last resort: prefer release-tagged or first non-debug
-        return nonUnsigned.firstOrNull { it.second.contains("release", ignoreCase = true) }
-            ?: nonUnsigned.first()
+        return nonSpoofed.firstOrNull { it.second.contains("release", ignoreCase = true) }
+            ?: nonSpoofed.first()
     }
 
     private const val RUSTORE_VER_CODE = "1118004"
@@ -686,8 +690,30 @@ object SourceClients {
         throw (lastErr ?: IllegalStateException("Неизвестная ошибка"))
     }
 
+    private val RUSTORE_SELF_APK_REGEX = Regex(
+        """https://static\.rustore\.ru/rustore-releases/stable/RuStore-mobile-([0-9][0-9A-Za-z.\-_]*)\.apk""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun parseRuStoreInstructionHtml(html: String): RuStoreAppInfo? {
+        val m = RUSTORE_SELF_APK_REGEX.find(html) ?: return null
+        return RuStoreAppInfo(
+            appId = -1L,
+            versionName = m.groupValues[1],
+            appName = "RuStore",
+            directApkUrl = m.value
+        )
+    }
+
     fun fetchRuStoreInfo(packageName: String): Result<RuStoreAppInfo> = runCatching {
         require(packageName.isNotBlank()) { "Пустой packageName" }
+        if (packageName.equals("ru.vk.store", ignoreCase = true)) {
+            val html = withTransientRetries("RuStore") {
+                executeGet("https://www.rustore.ru/instruction").getOrThrow()
+            }
+            return@runCatching parseRuStoreInstructionHtml(html)
+                ?: throw IllegalStateException("RuStore: не найден официальный APK на странице instruction")
+        }
         val apiRes = runCatching {
             withTransientRetries("RuStore") {
                 val apiUrl = "https://backapi.rustore.ru/applicationData/overallInfo/$packageName"
@@ -696,15 +722,22 @@ object SourceClients {
             }
         }
         if (apiRes.isSuccess) return@runCatching apiRes.getOrThrow()
+        val apiErr = apiRes.exceptionOrNull()
+        if (apiErr?.message.orEmpty().contains("HTTP 404")) {
+            throw apiErr!!
+        }
 
         // Fallback to public HTML page version + appId scrape when backapi is unavailable
         val webUrl = "https://www.rustore.ru/catalog/app/$packageName"
         val html = withTransientRetries("RuStore") { executeGet(webUrl).getOrThrow() }
         parseRuStoreCatalogHtml(html, packageName)
-            ?: throw (apiRes.exceptionOrNull() ?: IllegalStateException("RuStore не вернул versionName"))
+            ?: throw (apiErr ?: IllegalStateException("RuStore не вернул versionName"))
     }
 
     fun parseRuStoreCatalogHtml(html: String, packageName: String = ""): RuStoreAppInfo? {
+        if (packageName.isNotBlank() && !html.contains(packageName, ignoreCase = true)) {
+            return null
+        }
         val ver = RUSTORE_VER_REGEX.find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
         if (ver.isBlank()) return null
         val appIdRegex = Regex("""\\?"appId\\?"\s*:\s*(\d+)""")
@@ -765,7 +798,7 @@ object SourceClients {
         )
     }
 
-    fun fetchRuStoreDownloadUrl(appId: Long): Result<String> = runCatching {
+    fun fetchRuStoreDownloadUrl(appId: Long, withoutSplits: Boolean = false): Result<String> = runCatching {
         require(appId > 0L) { "RuStore: не найден appId" }
         val sdkInt = runCatching { Build.VERSION.SDK_INT }.getOrDefault(34)
         val abis = runCatching { Build.SUPPORTED_ABIS.toList() }
@@ -776,7 +809,7 @@ object SourceClients {
             put("firstInstall", true)
             put("sdkVersion", sdkInt)
             put("screenDensity", 480)
-            put("withoutSplits", false)
+            put("withoutSplits", withoutSplits)
             put("supportedAbis", JSONArray(abis))
         }.toString()
         val v2Res = runCatching {
@@ -804,6 +837,26 @@ object SourceClients {
         }
     }
 
+    fun fetchRuStoreSingleApkFallbackUrl(appId: Long): Result<String> =
+        fetchRuStoreDownloadUrl(appId, withoutSplits = true)
+
+    internal fun parseRuStoreDownloadUrlsResponse(bodyStr: String): String {
+        val body = JSONObject(bodyStr).optJSONObject("body")
+            ?: throw IllegalStateException("RuStore download-link: пустой body")
+        val urls = body.optJSONArray("downloadUrls")
+        val allUrls = mutableListOf<String>()
+        if (urls != null) {
+            for (i in 0 until urls.length()) {
+                val u = urls.optJSONObject(i)?.optString("url").orEmpty().trim()
+                if (u.isNotBlank()) allUrls.add(u)
+            }
+        }
+        if (allUrls.isNotEmpty()) return allUrls.distinct().joinToString("\n")
+        val direct = body.optString("apkUrl").trim()
+        if (direct.isBlank()) throw IllegalStateException("RuStore не вернул ссылку (возможно, платное приложение)")
+        return direct
+    }
+
     private fun requestRuStoreDownloadLink(url: String, payload: String, appId: Long): String {
         val req = Request.Builder()
             .url(url)
@@ -819,14 +872,10 @@ object SourceClients {
                     AppLog.debug("RuStore", "download-link appId=$appId HTTP ${resp.code} proxy=$viaProxy body=$snippet")
                     throw IllegalStateException("RuStore download-link HTTP ${resp.code}")
                 }
-                val body = JSONObject(bodyStr).optJSONObject("body")
-                    ?: throw IllegalStateException("RuStore download-link: пустой body")
-                val urls = body.optJSONArray("downloadUrls")
-                val urlFromArr = urls?.optJSONObject(0)?.optString("url").orEmpty()
-                val direct = body.optString("apkUrl").ifBlank { urlFromArr }
-                if (direct.isBlank()) throw IllegalStateException("RuStore не вернул ссылку (возможно, платное приложение)")
-                AppLog.debug("RuStore", "download-link OK appId=$appId proxy=$viaProxy")
-                direct
+                val result = parseRuStoreDownloadUrlsResponse(bodyStr)
+                val partCount = result.lines().count { it.isNotBlank() }
+                AppLog.debug("RuStore", "download-link OK appId=$appId parts=$partCount proxy=$viaProxy")
+                result
             }
         }
     }
@@ -925,7 +974,8 @@ object SourceClients {
         candidate: FourPdaCandidate,
         cookie: String,
         preferredAbi: String = "auto",
-        patterns: List<String> = emptyList()
+        patterns: List<String> = emptyList(),
+        expectedPackage: String = ""
     ): Result<String> = runCatching {
         if (candidate.downloadUrl.isNotBlank()) return@runCatching candidate.downloadUrl
         val url = candidate.postUrl.trim()
@@ -936,7 +986,8 @@ object SourceClients {
             targetPostId = candidate.postId,
             patterns = patterns,
             preferredAbi = preferredAbi,
-            deviceSdk = runCatching { Build.VERSION.SDK_INT }.getOrDefault(34)
+            deviceSdk = runCatching { Build.VERSION.SDK_INT }.getOrDefault(34),
+            expectedPackage = expectedPackage
         )
         dl ?: throw IllegalStateException("В посте нет прямой ссылки на APK/ZIP")
     }
@@ -1017,7 +1068,8 @@ object SourceClients {
             installedVersion = record.installedVersion,
             spoilerHint = spoilerHint,
             requireModKeywords = requireModKw,
-            deviceSdk = deviceSdk
+            deviceSdk = deviceSdk,
+            expectedPackage = record.packageOrModuleId
         )
         val (topHeaderPreview, _) = FourPdaParser.selectTopCandidates(headerAll, emptyList(), maxHeader = 5, maxRecent = 0)
         val headerBest = topHeaderPreview.firstOrNull()
@@ -1053,7 +1105,8 @@ object SourceClients {
                     preferredModder = preferredModder,
                     installedVersion = record.installedVersion,
                     requireModKeywords = requireModKw,
-                    deviceSdk = deviceSdk
+                    deviceSdk = deviceSdk,
+                    expectedPackage = record.packageOrModuleId
                 )
                 AppLog.debug("4PDA", "${record.displayName}: page $pageNum -> ${pageCands.size} attachment candidates")
                 recentAll.addAll(pageCands)
@@ -1076,7 +1129,8 @@ object SourceClients {
                     preferredModder = preferredModder,
                     installedVersion = record.installedVersion,
                     requireModKeywords = requireModKw,
-                    deviceSdk = deviceSdk
+                    deviceSdk = deviceSdk,
+                    expectedPackage = record.packageOrModuleId
                 )
             )
         }
@@ -1101,7 +1155,8 @@ object SourceClients {
                             targetPostId = c.postId,
                             patterns = keywords,
                             preferredAbi = preferredAbi,
-                            deviceSdk = deviceSdk
+                            deviceSdk = deviceSdk,
+                            expectedPackage = record.packageOrModuleId
                         )
                         val pAuthor = c.author.ifBlank { FourPdaParser.extractPostAuthor(postHtml, c.postId) }
                         val pFile = pDl?.let { FourPdaParser.decodeFileName(it.substringAfterLast('/')) }.orEmpty()
@@ -1116,7 +1171,8 @@ object SourceClients {
                             preferredModder = preferredModder,
                             installedVersion = record.installedVersion,
                             requireModKeywords = requireModKw,
-                            deviceSdk = deviceSdk
+                            deviceSdk = deviceSdk,
+                            expectedPackage = record.packageOrModuleId
                         )
                         c.copy(
                             version = pVer.orEmpty(),
@@ -1173,7 +1229,8 @@ object SourceClients {
                     targetPostId = best.postId,
                     patterns = keywords,
                     preferredAbi = preferredAbi,
-                    deviceSdk = deviceSdk
+                    deviceSdk = deviceSdk,
+                    expectedPackage = record.packageOrModuleId
                 )
                 if (pDl != null) dlUrl = pDl
                 if (foundVer == null && pVer != null) foundVer = pVer

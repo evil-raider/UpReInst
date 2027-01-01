@@ -12,4 +12,10 @@
     <color name="pill_neutral_bg">#1F888888</color>
     <color name="pill_neutral_text">#6B7280</color>
     <color name="ic_launcher_bg">#132A23</color>
+
+    <!-- 4-category unified button palette (Light) -->
+    <color name="btn_data_bg">#222563EB</color>
+    <color name="btn_data_text">#1D4ED8</color>
+    <color name="btn_manual_bg">#24D97706</color>
+    <color name="btn_manual_text">#B45309</color>
 </resources>

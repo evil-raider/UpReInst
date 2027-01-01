@@ -218,7 +218,22 @@ class GoogleDriveClient(
         )
     }
 
-    fun uploadBackupAndRotate(zipFile: File, keepCount: Int): Result<String> = runCatching {
+    fun uploadBackupAndRotate(zipFile: File, keepCount: Int): Result<String> =
+        uploadFileAndRotate(
+            file = zipFile,
+            mimeType = "application/zip",
+            rotationPrefix = PREFIX_BACKUP,
+            keepCount = keepCount,
+            updateBackupTimestamp = true
+        )
+
+    fun uploadFileAndRotate(
+        file: File,
+        mimeType: String,
+        rotationPrefix: String,
+        keepCount: Int,
+        updateBackupTimestamp: Boolean = false
+    ): Result<String> = runCatching {
         var folderId = ensureBackupFolder()
         var uploadedId = ""
         var retried = false
@@ -226,13 +241,13 @@ class GoogleDriveClient(
             val pair = executeAuthed(
                 buildRequest = { token ->
                     val meta = JSONObject().apply {
-                        put("name", zipFile.name)
+                        put("name", file.name)
                         put("parents", org.json.JSONArray().put(folderId))
                     }
                     val multipart = MultipartBody.Builder()
                         .setType("multipart/related".toMediaType())
                         .addPart(meta.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                        .addPart(zipFile.asRequestBody("application/zip".toMediaType()))
+                        .addPart(file.asRequestBody(mimeType.toMediaType()))
                         .build()
                     Request.Builder()
                         .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name")
@@ -254,19 +269,28 @@ class GoogleDriveClient(
             }
         }
 
-        // Rotate old backups beyond keepCount
-        val existing = listBackups().getOrDefault(emptyList())
-        if (existing.size > keepCount) {
+        // Rotate only files sharing the same artifact prefix so rules/logs/samples never evict backups
+        val existing = listFilesByPrefix(rotationPrefix).getOrDefault(emptyList())
+        if (keepCount > 0 && existing.size > keepCount) {
             existing.drop(keepCount).forEach { old ->
                 deleteFile(old.id)
             }
         }
-        settings.lastDriveBackupEpochMs = System.currentTimeMillis()
-        AppLog.log("Drive", "Uploaded ${zipFile.name} (id=$uploadedId), kept=$keepCount")
+        if (updateBackupTimestamp) {
+            settings.lastDriveBackupEpochMs = System.currentTimeMillis()
+        }
+        AppLog.log("Drive", "Uploaded ${file.name} (id=$uploadedId, prefix=$rotationPrefix, kept=$keepCount)")
         uploadedId
     }
 
-    fun listBackups(): Result<List<DriveBackupFile>> = runCatching {
+    fun listBackups(): Result<List<DriveBackupFile>> = listFilesByPrefix(PREFIX_BACKUP)
+
+    fun listRulesFiles(): Result<List<DriveBackupFile>> = listFilesByPrefix(PREFIX_RULES)
+
+    fun listFilesByPrefix(prefix: String): Result<List<DriveBackupFile>> =
+        listAllFolderFiles().map { files -> filterByPrefix(files, prefix) }
+
+    private fun listAllFolderFiles(): Result<List<DriveBackupFile>> = runCatching {
         var folderId = ensureBackupFolder()
         var retried = false
         while (true) {
@@ -274,7 +298,7 @@ class GoogleDriveClient(
             val pair = executeAuthed(
                 buildRequest = { token ->
                     Request.Builder()
-                        .url("https://www.googleapis.com/drive/v3/files?q=$q&orderBy=createdTime%20desc&fields=files(id,name,createdTime,size)")
+                        .url("https://www.googleapis.com/drive/v3/files?q=$q&pageSize=100&orderBy=createdTime%20desc&fields=files(id,name,createdTime,size)")
                         .header("Authorization", "Bearer $token")
                         .build()
                 },
@@ -308,7 +332,9 @@ class GoogleDriveClient(
         emptyList()
     }
 
-    fun downloadBackup(fileId: String, dest: File): Result<File> = runCatching {
+    fun downloadBackup(fileId: String, dest: File): Result<File> = downloadFile(fileId, dest)
+
+    fun downloadFile(fileId: String, dest: File): Result<File> = runCatching {
         require(FOLDER_ID_REGEX.matches(fileId)) { "Некорректный ID файла Drive" }
         try {
             executeAuthed(
@@ -357,6 +383,10 @@ class GoogleDriveClient(
     companion object {
         const val SCOPE = "https://www.googleapis.com/auth/drive.file"
         const val FOLDER_NAME = "UpReInst_Backups"
+        const val PREFIX_BACKUP = "upreinst_"
+        const val PREFIX_RULES = "UpReInst_rules_"
+        const val PREFIX_LOGS = "UpReInst_logs_"
+        const val PREFIX_SAMPLE = "UpReInst_sample_"
         private const val TOKEN_CACHE_MS = 45L * 60L * 1000L
         private val FOLDER_ID_REGEX = Regex("[A-Za-z0-9_\\-]+")
         private val tokenLock = Any()
@@ -366,6 +396,9 @@ class GoogleDriveClient(
 
         @Volatile
         private var cachedTokenExpiresAtMs: Long = 0L
+
+        internal fun filterByPrefix(files: List<DriveBackupFile>, prefix: String): List<DriveBackupFile> =
+            if (prefix.isBlank()) files else files.filter { it.name.startsWith(prefix) }
 
         fun buildAuthorizationRequest(accountEmail: String? = null): AuthorizationRequest {
             val builder = AuthorizationRequest.builder()

@@ -166,7 +166,8 @@ object FourPdaParser {
         installedVersion: String = "",
         spoilerHint: String = "",
         requireModKeywords: Boolean = false,
-        deviceSdk: Int = 34
+        deviceSdk: Int = 34,
+        expectedPackage: String = ""
     ): List<FourPdaCandidate> {
         val clean = stripNonContent(topicHtml)
         val firstPostBody = extractFirstPostBody(clean)
@@ -210,7 +211,8 @@ object FourPdaParser {
                     preferredModder = preferredModder,
                     installedVersion = installedVersion,
                     requireModKeywords = requireModKeywords,
-                    deviceSdk = deviceSdk
+                    deviceSdk = deviceSdk,
+                    expectedPackage = expectedPackage
                 )
                 candidates.add(
                     FourPdaCandidate(
@@ -249,7 +251,8 @@ object FourPdaParser {
                     preferredModder = preferredModder,
                     installedVersion = installedVersion,
                     requireModKeywords = requireModKeywords,
-                    deviceSdk = deviceSdk
+                    deviceSdk = deviceSdk,
+                    expectedPackage = expectedPackage
                 )
                 candidates.add(
                     FourPdaCandidate(
@@ -279,7 +282,8 @@ object FourPdaParser {
         preferredModder: String = "",
         installedVersion: String = "",
         requireModKeywords: Boolean = false,
-        deviceSdk: Int = 34
+        deviceSdk: Int = 34,
+        expectedPackage: String = ""
     ): List<FourPdaCandidate> {
         val clean = stripNonContent(pageHtml)
         val chunks = clean.split(POST_SPLIT_REGEX).drop(1)
@@ -331,7 +335,8 @@ object FourPdaParser {
                     preferredModder = preferredModder,
                     installedVersion = installedVersion,
                     requireModKeywords = requireModKeywords,
-                    deviceSdk = deviceSdk
+                    deviceSdk = deviceSdk,
+                    expectedPackage = expectedPackage
                 )
                 candidates.add(
                     FourPdaCandidate(
@@ -360,7 +365,8 @@ object FourPdaParser {
         targetPostId: Long,
         patterns: List<String> = emptyList(),
         preferredAbi: String = "auto",
-        deviceSdk: Int = 34
+        deviceSdk: Int = 34,
+        expectedPackage: String = ""
     ): Pair<String?, String?> {
         val clean = stripNonContent(html)
         val scoped = if (targetPostId > 0L) {
@@ -400,7 +406,8 @@ object FourPdaParser {
                 preferredModder = "",
                 installedVersion = "",
                 requireModKeywords = false,
-                deviceSdk = deviceSdk
+                deviceSdk = deviceSdk,
+                expectedPackage = expectedPackage
             )
             // Slightly prefer .apk over .zip when tied
             val apkTie = if (fname.endsWith(".apk", ignoreCase = true)) 2 else 0
@@ -435,6 +442,10 @@ object FourPdaParser {
         return null
     }
 
+    private val FILE_PACKAGE_IN_BRACKETS_REGEX = Regex(
+        """[\(\[]([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*){2,})[\)\]]"""
+    )
+
     fun scoreCandidate(
         text: String,
         fileName: String,
@@ -446,11 +457,22 @@ object FourPdaParser {
         preferredModder: String,
         installedVersion: String,
         requireModKeywords: Boolean,
-        deviceSdk: Int = 34
+        deviceSdk: Int = 34,
+        expectedPackage: String = ""
     ): Pair<Int, Boolean> {
         var score = 0
         val haystack = "$text $fileName $author"
         val lower = haystack.lowercase()
+
+        // 0) Reject attachments whose filename explicitly declares a different Android packageName
+        var foreignPackage = false
+        if (expectedPackage.isNotBlank() && fileName.isNotBlank()) {
+            val declaredPkgs = FILE_PACKAGE_IN_BRACKETS_REGEX.findAll(fileName).map { it.groupValues[1] }.toList()
+            if (declaredPkgs.any { !it.equals(expectedPackage, ignoreCase = true) }) {
+                foreignPackage = true
+                score -= 500
+            }
+        }
 
         // 1) Origin weight
         score += when (origin) {
@@ -462,13 +484,13 @@ object FourPdaParser {
 
         // 2) Explicit user patterns (priority 1 -> 2 -> 3)
         val activePatterns = patterns.filter { it.isNotBlank() }
-        var matchedPattern = activePatterns.isEmpty()
+        var matchedPattern = !foreignPackage && activePatterns.isEmpty()
         if (activePatterns.isNotEmpty()) {
             val weights = listOf(120, 95, 75)
             for ((idx, pat) in activePatterns.withIndex()) {
                 if (RuleEngine.matchesPattern(haystack, pat)) {
                     score += weights.getOrElse(idx) { 60 }
-                    matchedPattern = true
+                    if (!foreignPackage) matchedPattern = true
                     break
                 }
             }

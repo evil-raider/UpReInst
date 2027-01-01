@@ -11,9 +11,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -23,9 +21,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONTokener
 import ru.evilraider.upreinst.UpReInstApp
+import ru.evilraider.upreinst.backup.ExportStorage
+import ru.evilraider.upreinst.backup.GoogleDriveClient
 import ru.evilraider.upreinst.data.AppRecord
 import ru.evilraider.upreinst.data.RulePackManager
 import ru.evilraider.upreinst.databinding.ActivitySourceCaptureBinding
+import ru.evilraider.upreinst.util.OperationStatusManager
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -34,7 +35,7 @@ import java.util.Locale
 /**
  * In-app WebView browser that shares cookies with FourPdaLoginActivity and exports
  * the currently open page (rendered DOM HTML + app metadata + pre-extracted link candidates)
- * as a compact ZIP archive ready for external rule authoring.
+ * directly to Google Drive (or local Downloads/UpReInst if Drive is not connected).
  */
 class SourceCaptureActivity : AppCompatActivity() {
 
@@ -115,14 +116,14 @@ class SourceCaptureActivity : AppCompatActivity() {
             b.captureWebView.reload()
         }
         b.btnSaveSnapshot.setOnClickListener {
-            captureAndShare(app)
+            captureAndExport(app)
         }
 
         b.captureUrl.text = startUrl
         b.captureWebView.loadUrl(startUrl)
     }
 
-    private fun captureAndShare(app: UpReInstApp) {
+    private fun captureAndExport(app: UpReInstApp) {
         val currentUrl = b.captureWebView.url.orEmpty()
         val pageTitle = b.captureWebView.title.orEmpty()
         val rec = targetRecord ?: AppRecord(
@@ -131,8 +132,8 @@ class SourceCaptureActivity : AppCompatActivity() {
             sourceUrl = currentUrl
         )
 
-        b.btnSaveSnapshot.isEnabled = false
-        Toast.makeText(this, "Сохраняю DOM и формирую ZIP…", Toast.LENGTH_SHORT).show()
+        val btnSnap = ButtonProgressHelper.start(b.btnSaveSnapshot, "Сохранение…")
+        b.captureUrl.text = "Формирую снимок страницы…"
 
         // Also persist refreshed 4PDA cookie if user browsed while logged in
         if (ru.evilraider.upreinst.net.SourceClients.urlHostMatches(currentUrl, "4pda.to")) {
@@ -154,8 +155,9 @@ class SourceCaptureActivity : AppCompatActivity() {
             }.getOrDefault("")
 
             if (html.isBlank()) {
-                b.btnSaveSnapshot.isEnabled = true
-                Toast.makeText(this, "Страница пустая — дождись загрузки", Toast.LENGTH_SHORT).show()
+                ButtonProgressHelper.stop(b.btnSaveSnapshot, btnSnap)
+                b.captureUrl.text = "Страница пустая — дождись загрузки"
+                OperationStatusManager.postInfo("Снимок: страница пустая", isError = true)
                 return@evaluateJavascript
             }
 
@@ -169,36 +171,41 @@ class SourceCaptureActivity : AppCompatActivity() {
                             .take(28)
                             .ifBlank { "page" }
                         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                        val exportsDir = File(cacheDir, "exports").apply { mkdirs() }
-                        val cutoff = System.currentTimeMillis() - 86_400_000L
-                        exportsDir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { runCatching { it.delete() } }
-                        val outFile = File(exportsDir, "UpReInst_sample_${slug}_$stamp.zip")
+                        val dir = ExportStorage.snapshotsDir(app)
+                        val outFile = File(dir, "${GoogleDriveClient.PREFIX_SAMPLE}${slug}_$stamp.zip")
                         RulePackManager.exportSampleArchive(rec, currentUrl, pageTitle, html, outFile)
+                        ExportStorage.rotateDir(dir, app.settings.backupKeepCount)
+
+                        if (app.settings.isDriveConnected()) {
+                            val up = GoogleDriveClient(app, app.settings).uploadFileAndRotate(
+                                file = outFile,
+                                mimeType = "application/zip",
+                                rotationPrefix = GoogleDriveClient.PREFIX_SAMPLE,
+                                keepCount = app.settings.backupKeepCount
+                            )
+                            if (up.isSuccess) {
+                                "Снимок выгружен на Google Диск: ${outFile.name}" to false
+                            } else {
+                                val loc = ExportStorage.mirrorToPublicDownloads(app, outFile, "application/zip")
+                                "Сбой Диска (${up.exceptionOrNull()?.message}), сохранено в $loc" to true
+                            }
+                        } else {
+                            val loc = ExportStorage.mirrorToPublicDownloads(app, outFile, "application/zip")
+                            "Снимок сохранён локально: $loc" to false
+                        }
                     }
                 }
                 if (isFinishing || isDestroyed) return@launch
-                b.btnSaveSnapshot.isEnabled = true
-                res.onSuccess { zipFile ->
-                    shareZip(zipFile)
+                ButtonProgressHelper.stop(b.btnSaveSnapshot, btnSnap)
+                res.onSuccess { (msg, isErr) ->
+                    b.captureUrl.text = msg
+                    OperationStatusManager.postInfo(msg, isError = isErr)
                 }.onFailure { err ->
-                    Toast.makeText(this@SourceCaptureActivity, "Ошибка архива: ${err.message}", Toast.LENGTH_LONG).show()
+                    val msg = "Ошибка снимка: ${err.message}"
+                    b.captureUrl.text = msg
+                    OperationStatusManager.postInfo(msg, isError = true)
                 }
             }
-        }
-    }
-
-    private fun shareZip(zipFile: File) {
-        runCatching {
-            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", zipFile)
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "application/zip"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, zipFile.name)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            startActivity(Intent.createChooser(shareIntent, "Отправить снимок (${zipFile.length() / 1024} KB)"))
-        }.onFailure { err ->
-            Toast.makeText(this, "Не удалось поделиться: ${err.message}", Toast.LENGTH_LONG).show()
         }
     }
 

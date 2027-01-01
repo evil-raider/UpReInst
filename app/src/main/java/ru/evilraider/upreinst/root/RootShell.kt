@@ -46,10 +46,43 @@ object RootShell {
 
     private const val MAX_EXEC_OUTPUT_CHARS = 2 * 1024 * 1024
 
-    fun exec(command: String, timeoutSec: Long = 120): ShellResult {
+    @Volatile
+    private var mountMasterSupported: Boolean? = null
+
+    private fun supportsMountMaster(): Boolean {
+        mountMasterSupported?.let { return it }
+        val ok = runCatching {
+            val p = ProcessBuilder("su", "-mm", "-c", "id")
+                .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
+                .start()
+            runCatching { p.outputStream.close() }
+            val finished = p.waitFor(5, TimeUnit.SECONDS)
+            if (!finished) {
+                p.destroyForcibly()
+                false
+            } else {
+                p.inputStream.bufferedReader().use { it.readText() }.contains("uid=0") && p.exitValue() == 0
+            }
+        }.getOrDefault(false)
+        mountMasterSupported = ok
+        return ok
+    }
+
+    fun exec(command: String, timeoutSec: Long = 120, globalMountNamespace: Boolean = false): ShellResult {
         var process: Process? = null
         return try {
-            process = ProcessBuilder("su", "-c", command).start()
+            val useMm = globalMountNamespace && supportsMountMaster()
+            val pb = if (useMm) {
+                ProcessBuilder("su", "-mm", "-c", command)
+            } else {
+                ProcessBuilder("su", "-c", command)
+            }
+            val devNull = File("/dev/null")
+            if (devNull.exists()) {
+                pb.redirectInput(ProcessBuilder.Redirect.from(devNull))
+            }
+            process = pb.start()
+            runCatching { process.outputStream.close() }
             val outBuf = StringBuffer()
             val errBuf = StringBuffer()
             val p = process
@@ -126,6 +159,54 @@ object RootShell {
             out.contains("Completed with warning", ignoreCase = true)
     }
 
+    private fun extractArchiveAbis(file: File?): List<String> {
+        if (file == null || !file.exists()) return emptyList()
+        val abis = linkedSetOf<String>()
+        val libRegex = Regex("^lib/([^/]+)/[^/]+\\.so$", RegexOption.IGNORE_CASE)
+        runCatching {
+            ZipFile(file).use { zf ->
+                val entries = zf.entries()
+                while (entries.hasMoreElements()) {
+                    val e = entries.nextElement()
+                    if (e.isDirectory) continue
+                    libRegex.find(e.name)?.groupValues?.getOrNull(1)?.let { abis.add(it) }
+                    if (e.name.endsWith(".apk", ignoreCase = true)) {
+                        runCatching {
+                            java.util.zip.ZipInputStream(zf.getInputStream(e)).use { sub ->
+                                while (true) {
+                                    val se = sub.nextEntry ?: break
+                                    if (!se.isDirectory) {
+                                        libRegex.find(se.name)?.groupValues?.getOrNull(1)?.let { abis.add(it) }
+                                    }
+                                    sub.closeEntry()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return abis.toList().sorted()
+    }
+
+    internal fun formatInstallFailure(rawOutput: String, file: File?): String {
+        if (rawOutput.contains("INSTALL_FAILED_NO_MATCHING_ABIS", ignoreCase = true)) {
+            val foundAbis = extractArchiveAbis(file).joinToString(", ").ifBlank { "не определены" }
+            val deviceAbis = runCatching { android.os.Build.SUPPORTED_ABIS.joinToString(", ") }
+                .getOrDefault("arm64-v8a")
+            return "Несовместимая архитектура APK: в файле только [$foundAbis], а устройство поддерживает [$deviceAbis]"
+        }
+        val cleaned = rawOutput.lineSequence()
+            .map { it.trim() }
+            .filter { line ->
+                line.isNotEmpty() &&
+                    !line.startsWith("Success: streamed ", ignoreCase = true) &&
+                    !line.all { it == '*' || it == '=' || it == '-' }
+            }
+            .joinToString("\n")
+        return cleaned.ifBlank { rawOutput.trim() }
+    }
+
     fun installApk(apkFile: File): Result<Unit> {
         requireRoot().getOrElse { return Result.failure(it) }
         if (!apkFile.exists() || apkFile.length() == 0L) {
@@ -153,7 +234,8 @@ object RootShell {
             }
             Result.success(Unit)
         } else {
-            val msg = res.combined.ifBlank { "pm install вернул код ${res.exitCode}" }
+            val raw = res.combined.ifBlank { "pm install вернул код ${res.exitCode}" }
+            val msg = formatInstallFailure(raw, apkFile)
             AppLog.log(TAG, "APK install failed: $msg")
             Result.failure(IllegalStateException(msg))
         }
@@ -244,7 +326,8 @@ object RootShell {
                 }
                 Result.success(Unit)
             } else {
-                val msg = res.combined.ifBlank { "pm install-commit вернул код ${res.exitCode}" }
+                val raw = res.combined.ifBlank { "pm install-commit вернул код ${res.exitCode}" }
+                val msg = formatInstallFailure(raw, file)
                 AppLog.log(TAG, "Split-APK install failed: $msg")
                 Result.failure(IllegalStateException(msg))
             }
@@ -263,16 +346,17 @@ object RootShell {
         val dst = quote(tmpPath)
         val cmd = """
             cp $src $dst && chmod 644 $dst || exit 1
+            export ASH_STANDALONE=1 KSU=true INTERACTIVE=false
             if [ -x /data/adb/ksud ]; then
-              /data/adb/ksud module install $dst
+              /data/adb/ksud module install $dst </dev/null
             elif [ -x /data/adb/ksu/bin/ksud ]; then
-              /data/adb/ksu/bin/ksud module install $dst
+              /data/adb/ksu/bin/ksud module install $dst </dev/null
             elif command -v ksud >/dev/null 2>&1; then
-              ksud module install $dst
+              ksud module install $dst </dev/null
             elif [ -x /data/adb/apd ]; then
-              /data/adb/apd module install $dst
+              /data/adb/apd module install $dst </dev/null
             elif command -v magisk >/dev/null 2>&1; then
-              magisk --install-module $dst
+              magisk --install-module $dst </dev/null
             else
               echo "Не найден ksud, apd или magisk" >&2
               rm -f $dst
@@ -291,7 +375,8 @@ object RootShell {
             AppLog.log(TAG, "Module installed OK: ${zipFile.name}")
             Result.success(res.combined.ifBlank { "Модуль установлен (требуется перезагрузка)" })
         } else {
-            val msg = res.combined.ifBlank { "Ошибка установки модуля (код ${res.exitCode})" }
+            val raw = res.combined.ifBlank { "Ошибка установки модуля (код ${res.exitCode})" }
+            val msg = formatInstallFailure(raw, zipFile)
             AppLog.log(TAG, "Module install failed: $msg")
             Result.failure(IllegalStateException(msg))
         }
@@ -353,32 +438,35 @@ object RootShell {
         if (!isValidAndroidPackage(pkg)) {
             return Result.failure(IllegalArgumentException("Некорректный пакет лаунчера: $pkg"))
         }
-        val dataDir = "/data/data/$pkg"
         val outPath = quote(outputTarGz.absolutePath)
         val tmpTar = "/data/local/tmp/upreinst_launcher_${System.currentTimeMillis()}.tar.gz"
         val tmpTarQ = quote(tmpTar)
         val cmd = """
-            if [ ! -d $dataDir ]; then
-              echo "Каталог $dataDir не найден" >&2
+            DATA_DIR=""
+            for p in "/data_mirror/data_ce/null/0/$pkg" "/data/user/0/$pkg" "/data/data/$pkg"; do
+              if [ -d "${'$'}p" ]; then DATA_DIR="${'$'}p"; break; fi
+            done
+            if [ -z "${'$'}DATA_DIR" ]; then
+              echo "Каталог данных $pkg не найден" >&2
               exit 2
             fi
             ITEMS=""
-            [ -d $dataDir/databases ] && ITEMS="${'$'}ITEMS databases"
-            [ -d $dataDir/shared_prefs ] && ITEMS="${'$'}ITEMS shared_prefs"
+            [ -d "${'$'}DATA_DIR/databases" ] && ITEMS="${'$'}ITEMS databases"
+            [ -d "${'$'}DATA_DIR/shared_prefs" ] && ITEMS="${'$'}ITEMS shared_prefs"
             if [ -z "${'$'}ITEMS" ]; then
-              echo "Нет databases/shared_prefs в $dataDir" >&2
+              echo "Нет databases/shared_prefs в ${'$'}DATA_DIR" >&2
               exit 3
             fi
-            tar -czf $tmpTarQ -C $dataDir ${'$'}ITEMS || exit 4
+            tar -czf $tmpTarQ -C "${'$'}DATA_DIR" ${'$'}ITEMS || exit 4
             cp $tmpTarQ $outPath && chmod 644 $outPath
             RC=$?
             rm -f $tmpTarQ
             exit ${'$'}RC
         """.trimIndent()
         AppLog.log(TAG, "Backing up launcher data for $pkg")
-        val res = exec(cmd, timeoutSec = 60)
+        val res = exec(cmd, timeoutSec = 60, globalMountNamespace = true)
         if (res.exitCode == -1) {
-            exec("rm -f $tmpTarQ", timeoutSec = 10)
+            exec("rm -f $tmpTarQ", timeoutSec = 10, globalMountNamespace = true)
         }
         return if (res.isSuccess && outputTarGz.exists() && outputTarGz.length() > 0L) {
             Result.success(Unit)
@@ -396,7 +484,6 @@ object RootShell {
         if (!archiveTarGz.exists() || archiveTarGz.length() == 0L) {
             return Result.failure(IllegalStateException("Архив лаунчера пуст или не найден"))
         }
-        val dataDir = "/data/data/$pkg"
         val src = quote(archiveTarGz.absolutePath)
         val ts = System.currentTimeMillis()
         val tmpTar = "/data/local/tmp/upreinst_restore_$ts.tar.gz"
@@ -404,11 +491,15 @@ object RootShell {
         val stageDir = "/data/local/tmp/upreinst_stage_$ts"
         val stageDirQ = quote(stageDir)
         val cmd = """
-            if [ ! -d $dataDir ]; then
-              echo "Лаунчер $pkg не установлен (нет $dataDir)" >&2
+            DATA_DIR=""
+            for p in "/data_mirror/data_ce/null/0/$pkg" "/data/user/0/$pkg" "/data/data/$pkg"; do
+              if [ -d "${'$'}p" ]; then DATA_DIR="${'$'}p"; break; fi
+            done
+            if [ -z "${'$'}DATA_DIR" ]; then
+              echo "Лаунчер $pkg не установлен (каталог данных не найден)" >&2
               exit 2
             fi
-            OWNER=$(stat -c '%u:%g' $dataDir)
+            OWNER=$(stat -c '%u:%g' "${'$'}DATA_DIR")
             cp $src $tmpTarQ && chmod 644 $tmpTarQ || exit 3
             # Validate archive entries against Tar Slip:
             # 1) Reject absolute paths and any '..' path segment
@@ -439,18 +530,18 @@ object RootShell {
               exit 5
             fi
             am force-stop $pkg
-            [ -d $stageDirQ/databases ] && { rm -rf $dataDir/databases && mv $stageDirQ/databases $dataDir/databases; }
-            [ -d $stageDirQ/shared_prefs ] && { rm -rf $dataDir/shared_prefs && mv $stageDirQ/shared_prefs $dataDir/shared_prefs; }
+            [ -d $stageDirQ/databases ] && { rm -rf "${'$'}DATA_DIR/databases" && mv $stageDirQ/databases "${'$'}DATA_DIR/databases"; }
+            [ -d $stageDirQ/shared_prefs ] && { rm -rf "${'$'}DATA_DIR/shared_prefs" && mv $stageDirQ/shared_prefs "${'$'}DATA_DIR/shared_prefs"; }
             rm -rf $stageDirQ $tmpTarQ
-            chown -R "${'$'}OWNER" $dataDir/databases $dataDir/shared_prefs 2>/dev/null || true
-            restorecon -R $dataDir/databases $dataDir/shared_prefs 2>/dev/null || true
+            chown -R "${'$'}OWNER" "${'$'}DATA_DIR/databases" "${'$'}DATA_DIR/shared_prefs" 2>/dev/null || true
+            restorecon -R "${'$'}DATA_DIR/databases" "${'$'}DATA_DIR/shared_prefs" 2>/dev/null || true
             monkey -p $pkg -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
             exit 0
         """.trimIndent()
         AppLog.log(TAG, "Restoring launcher data for $pkg")
-        val res = exec(cmd, timeoutSec = 90)
+        val res = exec(cmd, timeoutSec = 90, globalMountNamespace = true)
         if (res.exitCode == -1) {
-            exec("rm -rf $stageDirQ $tmpTarQ", timeoutSec = 10)
+            exec("rm -rf $stageDirQ $tmpTarQ", timeoutSec = 10, globalMountNamespace = true)
         }
         return if (res.isSuccess) {
             AppLog.log(TAG, "Launcher restored OK: $pkg")
@@ -467,7 +558,6 @@ object RootShell {
      */
     fun readGooglePlayAutoUpdateDisabled(cacheDir: File): Result<Map<String, Boolean>> = runCatching {
         requireRoot().getOrThrow()
-        val srcDb = "/data/data/com.android.vending/databases/localappstate.db"
         val tmpDir = File(cacheDir, "gplay_probe_${System.nanoTime()}_${Thread.currentThread().id}").apply { mkdirs() }
         val dstDb = File(tmpDir, "localappstate.db")
         val dstWal = File(tmpDir, "localappstate.db-wal")
@@ -475,12 +565,15 @@ object RootShell {
         val uid = android.os.Process.myUid()
         try {
             val copyCmd = """
-                SRC="$srcDb"
-                if [ ! -f "${'$'}SRC" ] && [ -f "/data/user/0/com.android.vending/databases/localappstate.db" ]; then
-                  SRC="/data/user/0/com.android.vending/databases/localappstate.db"
-                fi
-                if [ ! -f "${'$'}SRC" ]; then
-                  echo "missing (dir: $(ls /data/data/com.android.vending/databases 2>&1 | tr '\n' ' '))" >&2
+                SRC=""
+                for p in \
+                  "/data_mirror/data_ce/null/0/com.android.vending/databases/localappstate.db" \
+                  "/data/user/0/com.android.vending/databases/localappstate.db" \
+                  "/data/data/com.android.vending/databases/localappstate.db"; do
+                  if [ -f "${'$'}p" ]; then SRC="${'$'}p"; break; fi
+                done
+                if [ -z "${'$'}SRC" ]; then
+                  echo "missing localappstate.db (mirror=$(ls /data_mirror/data_ce/null/0/com.android.vending/databases 2>&1 | tr '\n' ' '))" >&2
                   exit 2
                 fi
                 cp "${'$'}SRC" ${quote(dstDb.absolutePath)} && chown $uid:$uid ${quote(dstDb.absolutePath)} && chmod 600 ${quote(dstDb.absolutePath)} || exit 3
@@ -488,7 +581,7 @@ object RootShell {
                 [ -f "${'$'}SRC-shm" ] && cp "${'$'}SRC-shm" ${quote(dstShm.absolutePath)} && chown $uid:$uid ${quote(dstShm.absolutePath)} && chmod 600 ${quote(dstShm.absolutePath)} || true
                 exit 0
             """.trimIndent()
-            val res = exec(copyCmd, timeoutSec = 20)
+            val res = exec(copyCmd, timeoutSec = 20, globalMountNamespace = true)
             if (!res.isSuccess || !dstDb.exists()) {
                 throw IllegalStateException(res.combined.ifBlank { "Не удалось прочитать БД Google Play" })
             }

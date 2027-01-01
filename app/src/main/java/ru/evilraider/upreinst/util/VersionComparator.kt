@@ -128,6 +128,51 @@ object VersionComparator {
     }
 
     /**
+     * Returns true when one version string is a single build integer (e.g. "v116", "120", "iconify_nothing_v72")
+     * and the other is a multi-segment dotted semver (e.g. "3.4", "1.14.3").
+     */
+    fun hasSchemeMismatch(a: String?, b: String?): Boolean {
+        val aNorm = normalize(a)
+        val bNorm = normalize(b)
+        if (aNorm.isBlank() || bNorm.isBlank()) return false
+        val aHasDot = DOTTED_REGEX.containsMatchIn(aNorm)
+        val bHasDot = DOTTED_REGEX.containsMatchIn(bNorm)
+        val aTok = extractVersionTokens(aNorm)
+        val bTok = extractVersionTokens(bNorm)
+        return (aHasDot && aTok.size >= 2 && !bHasDot && bTok.size == 1) ||
+            (bHasDot && bTok.size >= 2 && !aHasDot && aTok.size == 1)
+    }
+
+    /**
+     * Compares a remote release/tag against an installed package version.
+     * When the versioning schemes are incompatible (e.g. GitHub tag "v116" vs APK versionName "3.4"),
+     * uses release publish timestamp vs PackageInfo.lastUpdateTime (or single integer vs versionCode)
+     * instead of invalid numeric comparison (116 > 3).
+     */
+    fun isReleaseNewer(
+        candidateVersion: String?,
+        installedVersion: String?,
+        releaseEpochMs: Long = 0L,
+        installedUpdatedAtEpochMs: Long = 0L,
+        installedVersionCode: Long = 0L
+    ): Boolean {
+        if (candidateVersion.isNullOrBlank()) return false
+        if (installedVersion.isNullOrBlank()) return true
+        if (hasSchemeMismatch(candidateVersion, installedVersion)) {
+            if (releaseEpochMs > 0L && installedUpdatedAtEpochMs > 0L) {
+                return releaseEpochMs > installedUpdatedAtEpochMs + 60_000L
+            }
+            val candNorm = normalize(candidateVersion)
+            val candTok = extractVersionTokens(candNorm)
+            if (!DOTTED_REGEX.containsMatchIn(candNorm) && candTok.size == 1 && installedVersionCode > 0L) {
+                return candTok.first() > installedVersionCode
+            }
+            return false
+        }
+        return isNewer(candidateVersion, installedVersion)
+    }
+
+    /**
      * Compares an upstream release against a fork release.
      * Falls back to ISO-8601 `published_at` timestamps when one side uses a single build integer
      * (e.g. `v116`, `120`, `iconify_nothing_v72`) and the other uses dotted semver (`v4.1`, `1.14.3`, `v8.0.0`).

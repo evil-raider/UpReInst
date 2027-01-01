@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -16,11 +17,16 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.ImageViewCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 import ru.evilraider.upreinst.R
 import ru.evilraider.upreinst.UpReInstApp
 import ru.evilraider.upreinst.data.ListFilter
 import ru.evilraider.upreinst.databinding.ActivityMainBinding
+import ru.evilraider.upreinst.util.OperationStatusManager
+import ru.evilraider.upreinst.util.OperationUiState
 
 class MainActivity : AppCompatActivity() {
 
@@ -30,6 +36,7 @@ class MainActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var advanceRunnable: Runnable? = null
     private var currentTab: String = TAG_APPS
+    private var isLogExpanded: Boolean = false
 
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -67,11 +74,37 @@ class MainActivity : AppCompatActivity() {
             currentTab = TAG_APPS
         } else {
             currentTab = savedInstanceState.getString(KEY_TAB, TAG_APPS)
+            isLogExpanded = savedInstanceState.getBoolean(KEY_LOG_EXPANDED, false)
         }
 
-        b.tabApps.setOnClickListener { showTab(TAG_APPS) }
+        b.tabApps.setOnClickListener {
+            if (currentTab == TAG_SETTINGS) {
+                val settingsFrag = supportFragmentManager.findFragmentByTag(TAG_SETTINGS) as? SettingsFragment
+                if (settingsFrag != null) {
+                    settingsFrag.confirmUnsavedSettingsIfNeeded { showTab(TAG_APPS) }
+                } else {
+                    showTab(TAG_APPS)
+                }
+            } else {
+                showTab(TAG_APPS)
+            }
+        }
         b.tabSettings.setOnClickListener { showTab(TAG_SETTINGS) }
         updateTabVisuals()
+
+        b.statusHeaderRow.setOnClickListener {
+            isLogExpanded = !isLogExpanded
+            updateLogDrawerVisibility()
+        }
+        updateLogDrawerVisibility()
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                OperationStatusManager.state.collect { state ->
+                    renderStatusPanel(state)
+                }
+            }
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -85,8 +118,43 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateLogDrawerVisibility() {
+        b.statusLogContainer.visibility = if (isLogExpanded) View.VISIBLE else View.GONE
+        b.statusChevron.text = if (isLogExpanded) "▾" else "▴"
+    }
+
+    private fun renderStatusPanel(state: OperationUiState) {
+        b.statusHeadline.text = state.headline
+        if (state.isRunning) {
+            b.statusSpinner.visibility = View.VISIBLE
+            b.statusDot.visibility = View.GONE
+            if (state.total > 0) {
+                b.statusLinearProgress.visibility = View.VISIBLE
+                b.statusLinearProgress.isIndeterminate = false
+                b.statusLinearProgress.max = state.total
+                b.statusLinearProgress.setProgressCompat(state.done.coerceIn(0, state.total), true)
+            } else {
+                b.statusLinearProgress.visibility = View.VISIBLE
+                b.statusLinearProgress.isIndeterminate = true
+            }
+            b.statusHeadline.setTextColor(ContextCompat.getColor(this, R.color.status_update_text))
+        } else {
+            b.statusSpinner.visibility = View.GONE
+            b.statusLinearProgress.visibility = View.GONE
+            b.statusDot.visibility = View.VISIBLE
+            val colorRes = if (state.hasError) R.color.status_err_text else R.color.status_ok_text
+            val resolved = ContextCompat.getColor(this, colorRes)
+            b.statusDot.text = if (state.hasError) "!" else "✓"
+            b.statusDot.setTextColor(resolved)
+            b.statusHeadline.setTextColor(if (state.hasError) resolved else ContextCompat.getColor(this, R.color.pill_neutral_text))
+        }
+        val tail = state.lines.takeLast(OperationStatusManager.MAX_LINES)
+        b.statusLogText.text = if (tail.isEmpty()) "Журнал событий пока пуст" else tail.joinToString("\n")
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString(KEY_TAB, currentTab)
+        outState.putBoolean(KEY_LOG_EXPANDED, isLogExpanded)
         super.onSaveInstanceState(outState)
     }
 
@@ -136,6 +204,7 @@ class MainActivity : AppCompatActivity() {
         if (hide != null) tx.hide(hide)
         tx.show(show).commitAllowingStateLoss()
         updateTabVisuals()
+        (show as? SettingsFragment)?.onTabShown()
     }
 
     private fun updateTabVisuals() {
@@ -173,5 +242,6 @@ class MainActivity : AppCompatActivity() {
         private const val TAG_APPS = "apps"
         private const val TAG_SETTINGS = "settings"
         private const val KEY_TAB = "current_tab"
+        private const val KEY_LOG_EXPANDED = "log_expanded"
     }
 }

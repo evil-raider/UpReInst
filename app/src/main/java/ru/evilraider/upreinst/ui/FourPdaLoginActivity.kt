@@ -5,7 +5,6 @@ import android.content.res.Configuration
 import android.os.Bundle
 import android.webkit.CookieManager
 import android.webkit.WebViewClient
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -60,11 +59,15 @@ class FourPdaLoginActivity : AppCompatActivity() {
             val cookie = cm.getCookie("https://4pda.to/forum/index.php").orEmpty()
             val hasAuth = ru.evilraider.upreinst.net.SourceClients.hasValidFourPdaAuthCookie(cookie)
             if (!hasAuth) {
-                Toast.makeText(this, "Вход не выполнен (нет корректных member_id/pass_hash) — сначала авторизуйся на 4PDA", Toast.LENGTH_LONG).show()
+                ru.evilraider.upreinst.util.OperationStatusManager.postInfo(
+                    "4PDA: вход не выполнен (нет member_id/pass_hash)",
+                    isError = true
+                )
+                b.btnSaveCookies.text = "Сначала войди на 4PDA"
                 return@setOnClickListener
             }
             (application as UpReInstApp).settings.fourPdaCookie = cookie
-            Toast.makeText(this, "Куки 4PDA сохранены", Toast.LENGTH_SHORT).show()
+            ru.evilraider.upreinst.util.OperationStatusManager.postInfo("Куки 4PDA сохранены")
             finish()
         }
     }

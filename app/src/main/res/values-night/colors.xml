@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="seed_primary">#22A06B</color>
+    <color name="status_ok_bg">#2E1E8E63</color>
+    <color name="status_ok_text">#4ADE80</color>
+    <color name="status_update_bg">#2E2563EB</color>
+    <color name="status_update_text">#60A5FA</color>
+    <color name="status_warn_bg">#33D97706</color>
+    <color name="status_warn_text">#FBBF24</color>
+    <color name="status_err_bg">#33DC2626</color>
+    <color name="status_err_text">#F87171</color>
+    <color name="pill_neutral_bg">#2E9CA3AF</color>
+    <color name="pill_neutral_text">#CBD5E1</color>
+
+    <!-- 4-category unified button palette (Dark) -->
+    <color name="btn_data_bg">#332563EB</color>
+    <color name="btn_data_text">#93C5FD</color>
+    <color name="btn_manual_bg">#33D97706</color>
+    <color name="btn_manual_text">#FCD34D</color>
+</resources>
