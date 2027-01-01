@@ -439,8 +439,11 @@ object RootShell {
             return Result.failure(IllegalArgumentException("Некорректный пакет лаунчера: $pkg"))
         }
         val outPath = quote(outputTarGz.absolutePath)
-        val tmpTar = "/data/local/tmp/upreinst_launcher_${System.currentTimeMillis()}.tar.gz"
+        val ts = System.currentTimeMillis()
+        val tmpTar = "/data/local/tmp/upreinst_launcher_$ts.tar.gz"
         val tmpTarQ = quote(tmpTar)
+        val stageDir = "/data/local/tmp/upreinst_lstage_$ts"
+        val stageDirQ = quote(stageDir)
         val cmd = """
             DATA_DIR=""
             for p in "/data_mirror/data_ce/null/0/$pkg" "/data/user/0/$pkg" "/data/data/$pkg"; do
@@ -450,23 +453,44 @@ object RootShell {
               echo "Каталог данных $pkg не найден" >&2
               exit 2
             fi
+            mkdir -p "$stageDir" || exit 4
             ITEMS=""
-            [ -d "${'$'}DATA_DIR/databases" ] && ITEMS="${'$'}ITEMS databases"
-            [ -d "${'$'}DATA_DIR/shared_prefs" ] && ITEMS="${'$'}ITEMS shared_prefs"
+            if [ -d "${'$'}DATA_DIR/databases" ]; then
+              mkdir -p "$stageDir/databases"
+              for f in "${'$'}DATA_DIR/databases/"*; do
+                [ -f "${'$'}f" ] || continue
+                bn=$(basename "${'$'}f")
+                case "${'$'}bn" in
+                  reflection.events*|app_icons.db*|widgetpreviews.db*|*-journal|*-wal|*-shm) continue ;;
+                esac
+                cp "${'$'}f" "$stageDir/databases/${'$'}bn" || true
+                [ -f "${'$'}DATA_DIR/databases/${'$'}bn-wal" ] && cp "${'$'}DATA_DIR/databases/${'$'}bn-wal" "$stageDir/databases/" || true
+                [ -f "${'$'}DATA_DIR/databases/${'$'}bn-shm" ] && cp "${'$'}DATA_DIR/databases/${'$'}bn-shm" "$stageDir/databases/" || true
+              done
+              if [ -n "$(ls -A "$stageDir/databases" 2>/dev/null)" ]; then
+                ITEMS="${'$'}ITEMS databases"
+              else
+                rmdir "$stageDir/databases" 2>/dev/null || true
+              fi
+            fi
+            if [ -d "${'$'}DATA_DIR/shared_prefs" ]; then
+              cp -r "${'$'}DATA_DIR/shared_prefs" "$stageDir/shared_prefs" && ITEMS="${'$'}ITEMS shared_prefs"
+            fi
             if [ -z "${'$'}ITEMS" ]; then
+              rm -rf "$stageDir"
               echo "Нет databases/shared_prefs в ${'$'}DATA_DIR" >&2
               exit 3
             fi
-            tar -czf $tmpTarQ -C "${'$'}DATA_DIR" ${'$'}ITEMS || exit 4
+            tar -czf $tmpTarQ -C "$stageDir" ${'$'}ITEMS || { rm -rf "$stageDir" $tmpTarQ; exit 4; }
             cp $tmpTarQ $outPath && chmod 644 $outPath
             RC=$?
-            rm -f $tmpTarQ
+            rm -rf "$stageDir" $tmpTarQ
             exit ${'$'}RC
         """.trimIndent()
         AppLog.log(TAG, "Backing up launcher data for $pkg")
         val res = exec(cmd, timeoutSec = 60, globalMountNamespace = true)
         if (res.exitCode == -1) {
-            exec("rm -f $tmpTarQ", timeoutSec = 10, globalMountNamespace = true)
+            exec("rm -rf $stageDirQ $tmpTarQ", timeoutSec = 10, globalMountNamespace = true)
         }
         return if (res.isSuccess && outputTarGz.exists() && outputTarGz.length() > 0L) {
             Result.success(Unit)
@@ -552,6 +576,20 @@ object RootShell {
     }
 
     /**
+     * Evaluates Google Play's `appstate` auto-update flag.
+     * In Play Store `localappstate.db`:
+     *  - `auto_update`: 0 = default/unspecified (enabled), 1 = enabled, 2 = explicitly disabled per-app.
+     *  - `auto_update_flags`: bit 0 set indicates per-app opt-out.
+     */
+    internal fun isPlayAutoUpdateDisabledFlag(columnName: String, flag: Int): Boolean {
+        if (flag < 0) return false
+        return when (columnName) {
+            "auto_update" -> flag == 2
+            else -> (flag and 1) != 0
+        }
+    }
+
+    /**
      * Reads per-app auto-update status from Google Play's localappstate.db via Root.
      * Returns map of packageName -> true when auto-update is explicitly disabled in Play Store.
      * Uses Android's built-in SQLiteDatabase (no external `sqlite3` CLI required).
@@ -587,6 +625,7 @@ object RootShell {
             }
 
             val result = mutableMapOf<String, Boolean>()
+            val flagCounts = mutableMapOf<Int, Int>()
             android.database.sqlite.SQLiteDatabase.openDatabase(
                 dstDb.absolutePath,
                 null,
@@ -609,18 +648,14 @@ object RootShell {
                         val pkg = c.getString(0).orEmpty()
                         if (pkg.isBlank()) continue
                         val flag = if (c.isNull(1)) -1 else c.getInt(1)
-                        // In Play Store localappstate.db: auto_update == 1 means disabled per-app;
-                        // for auto_update_flags, bit 0 (value == 1 / odd) indicates per-app opt-out.
                         if (flag >= 0) {
-                            result[pkg] = when (autoCol) {
-                                "auto_update" -> flag == 1
-                                else -> (flag and 1) != 0
-                            }
+                            flagCounts[flag] = (flagCounts[flag] ?: 0) + 1
+                            result[pkg] = isPlayAutoUpdateDisabledFlag(autoCol, flag)
                         }
                     }
                 }
             }
-            AppLog.log(TAG, "GPlay auto-update read OK: ${result.size} pkgs, disabled=${result.values.count { it }}")
+            AppLog.log(TAG, "GPlay auto-update read OK: ${result.size} pkgs, disabled=${result.values.count { it }}, dist=$flagCounts")
             result
         } finally {
             runCatching { tmpDir.deleteRecursively() }

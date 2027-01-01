@@ -1438,5 +1438,10 @@ class UpReInstUnitTest {
                 files, ru.evilraider.upreinst.backup.GoogleDriveClient.PREFIX_SAMPLE
             ).map { it.id }
         )
+
+        // 5) Google Play localappstate.db auto_update flag: 0/1 = enabled, 2 = explicitly disabled
+        assertFalse(ru.evilraider.upreinst.root.RootShell.isPlayAutoUpdateDisabledFlag("auto_update", 0))
+        assertFalse(ru.evilraider.upreinst.root.RootShell.isPlayAutoUpdateDisabledFlag("auto_update", 1))
+        assertTrue(ru.evilraider.upreinst.root.RootShell.isPlayAutoUpdateDisabledFlag("auto_update", 2))
     }
 }
