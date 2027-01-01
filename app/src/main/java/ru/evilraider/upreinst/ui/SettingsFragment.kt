@@ -149,7 +149,7 @@ class SettingsFragment : Fragment() {
                 res.fold(
                     onSuccess = {
                         buildString {
-                            append("Локально: ${it.localZip.name}")
+                            append("Локально: ${it.localZip.name} • Правил: ${it.rulesCount}")
                             append(if (it.includesLawndesk) " • Lawndesk OK" else " • без Lawndesk (${it.lawndeskError ?: "выкл"})")
                             if (app.settings.isDriveConnected()) {
                                 append(if (it.driveUploaded) " • Drive OK" else " • Drive сбой: ${it.driveError}")
@@ -590,7 +590,7 @@ class SettingsFragment : Fragment() {
     }
 
     private fun confirmRestore(app: UpReInstApp, localFile: File?, isDriveId: String?) {
-        val options = arrayOf("Только база + настройки", "База + настройки + Lawndesk (root)")
+        val options = arrayOf("База + настройки + правила", "База + настройки + правила + Lawndesk (root)")
         AlertDialog.Builder(requireContext())
             .setTitle("Что восстановить?")
             .setItems(options) { _, which ->

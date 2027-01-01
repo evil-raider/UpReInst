@@ -217,17 +217,34 @@ object RuleEngine {
         )
     }
 
+    private val GITHUB_BLOB_BIN_REGEX = Regex(
+        """^(https?://github\.com/[^/]+/[^/]+)/blob/(.+\.(?:apk|zip))(?:\?.*)?$""",
+        RegexOption.IGNORE_CASE
+    )
+
     private fun applyInWindow(
         afterScope: String,
         fullScope: String,
         baseUrl: String,
         rule: ParserRule
     ): RuleParseResult {
+        val version = if (rule.versionRegex.isNotBlank()) {
+            val rx = runCatching { Regex(rule.versionRegex, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)) }
+                .getOrElse { return RuleParseResult(null, null, null, "Некорректный versionRegex: ${it.message}") }
+            val matches = extractAllMatches(rx, afterScope).ifEmpty { extractAllMatches(rx, fullScope) }
+            pickNewestVersion(matches)?.trim()
+        } else null
+
         val dlUrl = if (rule.downloadUrlRegex.isNotBlank()) {
             val rx = runCatching { Regex(rule.downloadUrlRegex, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)) }
                 .getOrElse { return RuleParseResult(null, null, null, "Некорректный downloadUrlRegex: ${it.message}") }
-            (extractFirstMatch(rx, afterScope) ?: extractFirstMatch(rx, fullScope))
-                ?.let { normalizeUrl(it, baseUrl) }
+            val allDl = extractAllMatches(rx, afterScope).ifEmpty { extractAllMatches(rx, fullScope) }
+            val chosen = if (!version.isNullOrBlank()) {
+                allDl.firstOrNull { it.contains(version, ignoreCase = true) } ?: allDl.firstOrNull()
+            } else {
+                allDl.firstOrNull()
+            }
+            chosen?.let { normalizeUrl(it, baseUrl) }
         } else null
 
         val postUrl = if (rule.postUrlRegex.isNotBlank()) {
@@ -237,17 +254,13 @@ object RuleEngine {
                 ?.let { normalizeUrl(it, baseUrl) }
         } else null
 
-        val version = if (rule.versionRegex.isNotBlank()) {
-            val rx = runCatching { Regex(rule.versionRegex, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)) }
-                .getOrElse { return RuleParseResult(null, null, null, "Некорректный versionRegex: ${it.message}") }
-            (extractFirstMatch(rx, afterScope) ?: extractFirstMatch(rx, fullScope))?.trim()
-        } else {
+        val finalVersion = version ?: run {
             val plain = afterScope.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ")
             VersionComparator.extractFirstVersion(dlUrl?.substringAfterLast("/") ?: plain)
                 ?: VersionComparator.extractFirstVersion(plain)
         }
 
-        return RuleParseResult(version = version, downloadUrl = dlUrl, postUrl = postUrl)
+        return RuleParseResult(version = finalVersion, downloadUrl = dlUrl, postUrl = postUrl)
     }
 
     fun extractSampleCandidates(html: String, baseUrl: String): JSONObject {
@@ -295,15 +308,36 @@ object RuleEngine {
         }
     }
 
+    private fun extractAllMatches(regex: Regex, input: String): List<String> =
+        regex.findAll(input).map { m ->
+            if (m.groupValues.size > 1 && m.groupValues[1].isNotBlank()) m.groupValues[1] else m.value
+        }.filter { it.isNotBlank() }.distinct().toList()
+
+    private fun pickNewestVersion(versions: List<String>): String? {
+        if (versions.isEmpty()) return null
+        var best = versions.first()
+        for (v in versions.drop(1)) {
+            if (VersionComparator.compare(v, best) > 0) best = v
+        }
+        return best
+    }
+
     internal fun normalizeUrl(raw: String, baseUrl: String): String {
         val decoded = raw.trim().replace("&amp;", "&")
-        if (decoded.startsWith("http://", ignoreCase = true) ||
-            decoded.startsWith("https://", ignoreCase = true)
-        ) return decoded
-        if (decoded.startsWith("//")) return "https:$decoded"
-        return runCatching {
-            if (baseUrl.isNotBlank()) URI(baseUrl).resolve(decoded).toString() else decoded
-        }.getOrDefault(decoded)
+        val resolved = when {
+            decoded.startsWith("http://", ignoreCase = true) ||
+                decoded.startsWith("https://", ignoreCase = true) -> decoded
+            decoded.startsWith("//") -> "https:$decoded"
+            else -> runCatching {
+                if (baseUrl.isNotBlank()) URI(baseUrl).resolve(decoded).toString() else decoded
+            }.getOrDefault(decoded)
+        }
+        val ghBlob = GITHUB_BLOB_BIN_REGEX.matchEntire(resolved)
+        return if (ghBlob != null) {
+            "${ghBlob.groupValues[1]}/raw/${ghBlob.groupValues[2]}"
+        } else {
+            resolved
+        }
     }
 }
 
@@ -357,13 +391,29 @@ object RulePackManager {
         return outZip
     }
 
+    fun syncRuleWithRecord(rec: AppRecord): ParserRule? {
+        val rule = rec.customRule ?: return null
+        return rule.copy(
+            targetRecordId = rec.id,
+            packageOrModuleId = rec.packageOrModuleId.ifBlank { rule.packageOrModuleId },
+            displayName = rec.displayName.ifBlank { rule.displayName },
+            sourceType = rec.sourceType.takeIf { it != SourceType.UNKNOWN } ?: rule.sourceType,
+            entryType = rec.entryType,
+            updatePolicy = rec.updatePolicy,
+            sourceUrl = rec.sourceUrl.ifBlank { rule.sourceUrl },
+            backupSourceUrl = rec.backupSourceUrl.ifBlank { rule.backupSourceUrl },
+            upstreamRepo = rec.upstreamRepo.ifBlank { rule.upstreamRepo },
+            assetRegex = rec.assetRegex,
+            assetRegex2 = rec.assetRegex2,
+            assetRegex3 = rec.assetRegex3,
+            preferModder = rec.preferredModder.ifBlank { rule.preferModder },
+            note = rec.note.ifBlank { rule.note }
+        )
+    }
+
     fun exportRulesJson(records: List<AppRecord>): String {
         val rules = records.mapNotNull { rec ->
-            rec.customRule?.copy(
-                targetRecordId = rec.id,
-                packageOrModuleId = rec.packageOrModuleId.ifBlank { rec.customRule.packageOrModuleId },
-                displayName = rec.displayName.ifBlank { rec.customRule.displayName }
-            )?.toJson()
+            syncRuleWithRecord(rec)?.toJson()
         }
         return JSONObject().apply {
             put("schemaVersion", ParserRule.SCHEMA_VERSION)
@@ -467,6 +517,12 @@ object RulePackManager {
                 } else {
                     match.forkRepo
                 }
+                val replacePatterns = rule.hasHtmlSelectors() ||
+                    rule.assetRegex.isNotBlank() ||
+                    rule.sourceType != null
+                val replaceModder = rule.sourceType != null || rule.preferModder.isNotBlank()
+                val clearCachedLatest = sourceChanged ||
+                    ru.evilraider.upreinst.net.FourPdaParser.isPlaceholderVersion(match.latestVersion)
                 val merged = match.copy(
                     displayName = rule.displayName.ifBlank { match.displayName },
                     packageOrModuleId = rule.packageOrModuleId.ifBlank { match.packageOrModuleId },
@@ -477,17 +533,21 @@ object RulePackManager {
                     backupSourceUrl = rule.backupSourceUrl.ifBlank { match.backupSourceUrl },
                     forkRepo = nextForkRepo,
                     upstreamRepo = rule.upstreamRepo.ifBlank { match.upstreamRepo },
-                    assetRegex = if (rule.hasHtmlSelectors() || rule.assetRegex.isNotBlank()) rule.assetRegex else match.assetRegex,
-                    assetRegex2 = if (rule.hasHtmlSelectors() || rule.assetRegex2.isNotBlank()) rule.assetRegex2 else match.assetRegex2,
-                    assetRegex3 = if (rule.hasHtmlSelectors() || rule.assetRegex3.isNotBlank()) rule.assetRegex3 else match.assetRegex3,
-                    preferredModder = rule.preferModder.ifBlank { match.preferredModder },
+                    assetRegex = if (replacePatterns) rule.assetRegex else match.assetRegex,
+                    assetRegex2 = if (replacePatterns) rule.assetRegex2 else match.assetRegex2,
+                    assetRegex3 = if (replacePatterns) rule.assetRegex3 else match.assetRegex3,
+                    preferredModder = if (replaceModder) rule.preferModder else match.preferredModder,
                     note = rule.note.ifBlank { match.note },
                     customRule = rule,
-                    latestVersion = if (sourceChanged) "" else match.latestVersion,
-                    latestAssetUrl = if (sourceChanged) "" else match.latestAssetUrl,
-                    latestPostUrl = if (sourceChanged) "" else match.latestPostUrl,
-                    lastHeadSignature = if (sourceChanged) "" else match.lastHeadSignature,
-                    hasAutoUpdateReady = if (sourceChanged) false else match.hasAutoUpdateReady,
+                    latestVersion = if (clearCachedLatest) "" else match.latestVersion,
+                    latestAssetUrl = if (clearCachedLatest) "" else match.latestAssetUrl,
+                    latestPostUrl = if (clearCachedLatest) "" else match.latestPostUrl,
+                    lastHeadSignature = if (clearCachedLatest) "" else match.lastHeadSignature,
+                    hasAutoUpdateReady = if (clearCachedLatest) false else match.hasAutoUpdateReady,
+                    pendingAltModVersion = "",
+                    pendingAltModUrl = "",
+                    pendingAltModAuthor = "",
+                    pendingAltModDetectedAtMs = 0L,
                     lastError = "",
                     needsManualReview = false,
                     manualReason = ""

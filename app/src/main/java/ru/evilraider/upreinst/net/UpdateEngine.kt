@@ -92,20 +92,31 @@ class UpdateEngine(
                 }
         } else when (record.sourceType) {
             SourceType.GITHUB -> {
+                val treeRef = SourceClients.extractGitHubTreeRef(record.effectiveOpenUrl())
                 val repo = record.forkRepo.ifBlank {
                     SourceClients.extractGitHubOwnerRepo(record.sourceUrl).orEmpty()
                 }.ifBlank {
                     SourceClients.extractGitHubOwnerRepo(record.backupSourceUrl).orEmpty()
                 }
-                if (repo.isNotBlank()) {
-                    var relRes = SourceClients.fetchGitHubLatestRelease(
-                        ownerRepo = repo,
-                        entryType = record.entryType,
-                        assetRegex = record.assetRegex,
-                        githubToken = settings.githubToken,
-                        preferredAbi = settings.preferredAbi,
-                        assetRegexes = record.orderedSearchPatterns()
-                    )
+                if (treeRef != null || repo.isNotBlank()) {
+                    var relRes = if (treeRef != null) {
+                        SourceClients.fetchGitHubDirectoryLatest(
+                            treeRef = treeRef,
+                            entryType = record.entryType,
+                            assetRegexes = record.orderedSearchPatterns(),
+                            githubToken = settings.githubToken,
+                            preferredAbi = settings.preferredAbi
+                        )
+                    } else {
+                        SourceClients.fetchGitHubLatestRelease(
+                            ownerRepo = repo,
+                            entryType = record.entryType,
+                            assetRegex = record.assetRegex,
+                            githubToken = settings.githubToken,
+                            preferredAbi = settings.preferredAbi,
+                            assetRegexes = record.orderedSearchPatterns()
+                        )
+                    }
                     if (relRes.isFailure && record.backupSourceUrl.isNotBlank()) {
                         val backupRepo = SourceClients.extractGitHubOwnerRepo(record.backupSourceUrl)
                         if (!backupRepo.isNullOrBlank() && backupRepo != repo) {
@@ -348,7 +359,34 @@ class UpdateEngine(
             }
 
             SourceType.CUSTOM_URL -> {
-                if (record.effectiveOpenUrl().isNotBlank()) {
+                val openUrl = record.effectiveOpenUrl()
+                val treeRef = SourceClients.extractGitHubTreeRef(openUrl)
+                if (treeRef != null) {
+                    SourceClients.fetchGitHubDirectoryLatest(
+                        treeRef = treeRef,
+                        entryType = record.entryType,
+                        assetRegexes = record.orderedSearchPatterns(),
+                        githubToken = settings.githubToken,
+                        preferredAbi = settings.preferredAbi
+                    ).onSuccess { rel ->
+                        val isNewer = record.installState != InstallState.INSTALLED ||
+                            record.installedVersion.isBlank() ||
+                            VersionComparator.isNewer(rel.tag, record.installedVersion)
+                        val autoReady = isNewer && rel.assetUrl.isNotBlank() && record.updatePolicy == UpdatePolicy.AUTO
+                        updated = updated.copy(
+                            latestVersion = rel.tag,
+                            latestAssetUrl = rel.assetUrl,
+                            hasAutoUpdateReady = autoReady,
+                            needsManualReview = isNewer && !autoReady && record.updatePolicy != UpdatePolicy.STORE_AUTO,
+                            manualReason = if (isNewer && !autoReady && record.updatePolicy != UpdatePolicy.STORE_AUTO) {
+                                "Доступна ${rel.tag} (уст. ${record.installedVersion}, ручной режим) — нажми ↓ для установки"
+                            } else "",
+                            lastError = ""
+                        )
+                    }.onFailure { err ->
+                        updated = updated.copy(lastError = "GitHub папка: ${err.message}")
+                    }
+                } else if (openUrl.isNotBlank()) {
                     updated = updated.copy(
                         needsManualReview = false,
                         manualReason = "",
@@ -413,12 +451,27 @@ class UpdateEngine(
                         ownerRepo = upGhSlug,
                         entryType = record.entryType,
                         assetRegex = "",
-                        githubToken = settings.githubToken
+                        githubToken = settings.githubToken,
+                        allowTagFallback = true
                     ).onSuccess { upRel ->
                         val baseline = updated.latestForkVersion
                             .ifBlank { updated.latestVersion }
                             .ifBlank { updated.installedVersion }
-                        val upNewer = VersionComparator.isUpstreamNewer(
+                        val forkSlug = if (updated.sourceType == SourceType.GITHUB) {
+                            updated.forkRepo.ifBlank {
+                                SourceClients.extractGitHubOwnerRepo(updated.sourceUrl).orEmpty()
+                            }
+                        } else ""
+                        val compareRes = if (forkSlug.isNotBlank() && !forkSlug.equals(upGhSlug, ignoreCase = true)) {
+                            SourceClients.isUpstreamTagUnmergedInFork(
+                                forkOwnerRepo = forkSlug,
+                                upstreamOwnerRepo = upGhSlug,
+                                upstreamTag = upRel.tag,
+                                upstreamPublishedAt = upRel.publishedAt,
+                                githubToken = settings.githubToken
+                            )
+                        } else null
+                        val upNewer = compareRes?.getOrNull() ?: VersionComparator.isUpstreamNewer(
                             upstreamTag = upRel.tag,
                             forkTag = baseline,
                             upstreamPublishedAt = upRel.publishedAt,
@@ -554,6 +607,7 @@ class UpdateEngine(
                 record.customRule.hasHtmlSelectors() &&
                 (record.customRule.checkUrl.isNotBlank() || record.effectiveOpenUrl().isNotBlank())
             ) return true
+            if (SourceClients.extractGitHubTreeRef(record.effectiveOpenUrl()) != null) return true
             return when (record.sourceType) {
                 SourceType.GITHUB,
                 SourceType.KERNELSU_REPO,
@@ -578,6 +632,7 @@ class UpdateEngine(
                     "Укажи ссылку источника для правила поиска"
                 } else null
             }
+            if (SourceClients.extractGitHubTreeRef(record.effectiveOpenUrl()) != null) return null
             return when (record.sourceType) {
                 SourceType.GITHUB -> {
                     if (record.forkRepo.isBlank() &&
@@ -787,6 +842,7 @@ class UpdateEngine(
                     ApkInspector.getInstalledCertSha256(context.packageManager, current.packageOrModuleId)
                 }
                 if (!allowSignatureMismatch &&
+                    !current.isLlm &&
                     current.installState == InstallState.INSTALLED &&
                     installedCert.isNotBlank() &&
                     inspectedCert.isNotBlank() &&

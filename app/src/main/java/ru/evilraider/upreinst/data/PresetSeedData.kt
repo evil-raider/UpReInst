@@ -281,11 +281,14 @@ object PresetSeedData {
                 packageOrModuleId = "com.avito.android",
                 entryType = EntryType.APP,
                 sourceType = SourceType.FOUR_PDA,
-                sourceUrl = "",
+                sourceUrl = "https://4pda.to/forum/index.php?showtopic=314451",
                 backupSourceType = SourceType.TELEGRAM,
                 backupSourceUrl = "https://t.me/BlackViperMod",
-                updatePolicy = UpdatePolicy.MANUAL,
-                note = "Мод 4PDA (резерв: BlackViperMod)",
+                assetRegex = "black\\s*viper",
+                assetRegex2 = "pabushabi",
+                preferredModder = "Black Viper",
+                updatePolicy = UpdatePolicy.AUTO,
+                note = "Мод 4PDA (Black Viper / pabushabi; резерв: BlackViperMod)",
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -294,8 +297,10 @@ object PresetSeedData {
                 packageOrModuleId = "sk.michalec.DigiClockWidgetPro",
                 entryType = EntryType.APP,
                 sourceType = SourceType.FOUR_PDA,
-                updatePolicy = UpdatePolicy.MANUAL,
-                note = "Мод 4PDA — укажи тему",
+                sourceUrl = "https://4pda.to/forum/index.php?showtopic=385786",
+                assetRegex = "nurik",
+                preferredModder = "NURIK",
+                updatePolicy = UpdatePolicy.AUTO,
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -304,8 +309,12 @@ object PresetSeedData {
                 packageOrModuleId = "com.cpuid.cpu_z",
                 entryType = EntryType.APP,
                 sourceType = SourceType.FOUR_PDA,
-                updatePolicy = UpdatePolicy.MANUAL,
-                note = "Мод 4PDA — укажи тему",
+                sourceUrl = "https://4pda.to/forum/index.php?showtopic=472281",
+                assetRegex = "balatan",
+                assetRegex2 = "wstxda",
+                assetRegex3 = "premium|pro|mod",
+                preferredModder = "Balatan",
+                updatePolicy = UpdatePolicy.AUTO,
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -314,8 +323,12 @@ object PresetSeedData {
                 packageOrModuleId = "com.mxtech.videoplayer.ad",
                 entryType = EntryType.APP,
                 sourceType = SourceType.FOUR_PDA,
-                updatePolicy = UpdatePolicy.MANUAL,
-                note = "Мод 4PDA — укажи тему",
+                sourceUrl = "https://4pda.to/forum/index.php?showtopic=253883",
+                assetRegex = "youarefinished",
+                assetRegex2 = "balatan",
+                assetRegex3 = "pro|mod|patched",
+                preferredModder = "youarefinished",
+                updatePolicy = UpdatePolicy.AUTO,
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -324,8 +337,9 @@ object PresetSeedData {
                 packageOrModuleId = "com.catchingnow.np",
                 entryType = EntryType.APP,
                 sourceType = SourceType.FOUR_PDA,
-                updatePolicy = UpdatePolicy.MANUAL,
-                note = "Мод 4PDA — укажи тему",
+                sourceUrl = "https://4pda.to/forum/index.php?showtopic=996327",
+                assetRegex = "pro|premium|mod|modded|rus",
+                updatePolicy = UpdatePolicy.AUTO,
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -334,8 +348,9 @@ object PresetSeedData {
                 packageOrModuleId = "ua.com.streamsoft.pingtoolspro",
                 entryType = EntryType.APP,
                 sourceType = SourceType.FOUR_PDA,
-                updatePolicy = UpdatePolicy.MANUAL,
-                note = "Мод 4PDA — укажи тему",
+                sourceUrl = "https://4pda.to/forum/index.php?showtopic=398433",
+                assetRegex = "_mod\\.apk|Mod\\.apk|Paid\\s*Mod|Чистый\\s*мод|Lite\\s*Mod",
+                updatePolicy = UpdatePolicy.AUTO,
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -344,8 +359,9 @@ object PresetSeedData {
                 packageOrModuleId = "com.shenyaocn.android.usbcamerapro",
                 entryType = EntryType.APP,
                 sourceType = SourceType.FOUR_PDA,
-                updatePolicy = UpdatePolicy.MANUAL,
-                note = "Мод 4PDA — укажи тему",
+                sourceUrl = "https://4pda.to/forum/index.php?showtopic=948561",
+                assetRegex = "USB[_\\s+]+Camera[_\\s+]+Pro",
+                updatePolicy = UpdatePolicy.AUTO,
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -354,8 +370,12 @@ object PresetSeedData {
                 packageOrModuleId = "cn.wps.moffice_eng",
                 entryType = EntryType.APP,
                 sourceType = SourceType.FOUR_PDA,
-                updatePolicy = UpdatePolicy.MANUAL,
-                note = "Мод 4PDA — укажи тему",
+                sourceUrl = "https://4pda.to/forum/index.php?showtopic=275306",
+                assetRegex = "balatan",
+                assetRegex2 = "youarefinished",
+                assetRegex3 = "premium|pro|mod",
+                preferredModder = "Balatan",
+                updatePolicy = UpdatePolicy.AUTO,
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -364,8 +384,22 @@ object PresetSeedData {
                 packageOrModuleId = "abdelrahman.wifianalyzerpro",
                 entryType = EntryType.APP,
                 sourceType = SourceType.FOUR_PDA,
-                updatePolicy = UpdatePolicy.MANUAL,
-                note = "Мод 4PDA — укажи тему",
+                sourceUrl = "https://4pda.to/forum/index.php?showtopic=1062310",
+                assetRegex = "\\bpro\\b|paid|premium|unlocked|модификац",
+                updatePolicy = UpdatePolicy.AUTO,
+                addedAtEpochMs = now
+            ),
+            AppRecord(
+                id = "app:ru.dublgis.dgismobile",
+                displayName = "2ГИС",
+                packageOrModuleId = "ru.dublgis.dgismobile",
+                entryType = EntryType.APP,
+                sourceType = SourceType.FOUR_PDA,
+                sourceUrl = "https://4pda.to/forum/index.php?showtopic=12004",
+                assetRegex = "runner24|runner",
+                assetRegex2 = "Мод5",
+                preferredModder = "runner24",
+                updatePolicy = UpdatePolicy.AUTO,
                 addedAtEpochMs = now
             ),
             AppRecord(
@@ -380,6 +414,153 @@ object PresetSeedData {
             )
         )
     }
+
+    /** Curated rules applied automatically during v1.0.13 migration (and exported in rule packs). */
+    fun curatedRulesV1013(): List<ParserRule> = listOf(
+        ParserRule(
+            targetRecordId = "app:ru.dublgis.dgismobile",
+            packageOrModuleId = "ru.dublgis.dgismobile",
+            displayName = "2ГИС",
+            sourceType = SourceType.FOUR_PDA,
+            entryType = EntryType.APP,
+            updatePolicy = UpdatePolicy.AUTO,
+            sourceUrl = "https://4pda.to/forum/index.php?showtopic=12004",
+            assetRegex = "runner24|runner",
+            assetRegex2 = "Мод5",
+            preferModder = "runner24",
+            spoilerHint = "Дополнительно",
+            scanLastPages = 10,
+            requireModKeywords = false,
+            charset = "windows-1251",
+            enabled = true
+        ),
+        ParserRule(
+            targetRecordId = "seed:avito",
+            packageOrModuleId = "com.avito.android",
+            displayName = "Авито",
+            sourceType = SourceType.FOUR_PDA,
+            entryType = EntryType.APP,
+            updatePolicy = UpdatePolicy.AUTO,
+            sourceUrl = "https://4pda.to/forum/index.php?showtopic=314451",
+            backupSourceUrl = "https://t.me/BlackViperMod",
+            assetRegex = "black\\s*viper",
+            assetRegex2 = "pabushabi",
+            preferModder = "Black Viper",
+            spoilerHint = "Модификации",
+            scanLastPages = 7,
+            requireModKeywords = true,
+            charset = "windows-1251",
+            enabled = true
+        ),
+        ParserRule(
+            targetRecordId = "seed:usbcamera",
+            packageOrModuleId = "com.shenyaocn.android.usbcamerapro",
+            displayName = "USB Camera Pro",
+            sourceType = SourceType.FOUR_PDA,
+            entryType = EntryType.APP,
+            updatePolicy = UpdatePolicy.AUTO,
+            sourceUrl = "https://4pda.to/forum/index.php?showtopic=948561",
+            assetRegex = "USB[_\\s+]+Camera[_\\s+]+Pro",
+            preferModder = "",
+            spoilerHint = "Модификации",
+            scanLastPages = 7,
+            requireModKeywords = true,
+            charset = "windows-1251",
+            enabled = true
+        ),
+        ParserRule(
+            targetRecordId = "app:ua.com.streamsoft.pingtoolspro",
+            packageOrModuleId = "ua.com.streamsoft.pingtoolspro",
+            displayName = "PingTools Pro",
+            sourceType = SourceType.FOUR_PDA,
+            entryType = EntryType.APP,
+            updatePolicy = UpdatePolicy.AUTO,
+            sourceUrl = "https://4pda.to/forum/index.php?showtopic=398433",
+            assetRegex = "_mod\\.apk|Mod\\.apk|Paid\\s*Mod|Чистый\\s*мод|Lite\\s*Mod",
+            preferModder = "",
+            spoilerHint = "Модификации",
+            scanLastPages = 7,
+            requireModKeywords = true,
+            charset = "windows-1251",
+            enabled = true
+        ),
+        ParserRule(
+            targetRecordId = "app:sk.michalec.DigiClockWidgetPro",
+            packageOrModuleId = "sk.michalec.DigiClockWidgetPro",
+            displayName = "Виджет DIGI Clock Plus",
+            sourceType = SourceType.FOUR_PDA,
+            entryType = EntryType.APP,
+            updatePolicy = UpdatePolicy.AUTO,
+            sourceUrl = "https://4pda.to/forum/index.php?showtopic=385786",
+            assetRegex = "nurik",
+            preferModder = "NURIK",
+            spoilerHint = "Модификации",
+            scanLastPages = 7,
+            requireModKeywords = true,
+            charset = "windows-1251",
+            enabled = true
+        ),
+        ParserRule(
+            targetRecordId = "seed:filterbox",
+            packageOrModuleId = "com.catchingnow.np",
+            displayName = "FilterBox",
+            sourceType = SourceType.FOUR_PDA,
+            entryType = EntryType.APP,
+            updatePolicy = UpdatePolicy.AUTO,
+            sourceUrl = "https://4pda.to/forum/index.php?showtopic=996327",
+            assetRegex = "pro|premium|mod|modded|rus",
+            preferModder = "",
+            spoilerHint = "Модификации",
+            scanLastPages = 7,
+            requireModKeywords = true,
+            charset = "windows-1251",
+            enabled = true
+        ),
+        ParserRule(
+            targetRecordId = "app:abdelrahman.wifianalyzerpro",
+            packageOrModuleId = "abdelrahman.wifianalyzerpro",
+            displayName = "WiFi Analyzer",
+            sourceType = SourceType.FOUR_PDA,
+            entryType = EntryType.APP,
+            updatePolicy = UpdatePolicy.AUTO,
+            sourceUrl = "https://4pda.to/forum/index.php?showtopic=1062310",
+            assetRegex = "\\bpro\\b|paid|premium|unlocked|модификац",
+            preferModder = "",
+            spoilerHint = "Модификации",
+            scanLastPages = 7,
+            requireModKeywords = true,
+            charset = "windows-1251",
+            enabled = true
+        ),
+        ParserRule(
+            targetRecordId = "mod:nicm_netlink_vowifi_fix",
+            packageOrModuleId = "nicm_netlink_vowifi_fix",
+            displayName = "Qualcomm NICM Netlink VoWiFi Fix",
+            sourceType = SourceType.CUSTOM_URL,
+            entryType = EntryType.KERNELSU_MODULE,
+            updatePolicy = UpdatePolicy.AUTO,
+            sourceUrl = "https://github.com/evil-raider/AdGuardSplitProxy/tree/main/nicm-vowifi-ksu-module",
+            versionRegex = "nicm_netlink_vowifi_fix_ksu-v([0-9]+(?:\\.[0-9]+)+)\\.zip",
+            downloadUrlRegex = "(/evil-raider/AdGuardSplitProxy/(?:blob|raw)/main/nicm-vowifi-ksu-module/nicm_netlink_vowifi_fix_ksu-v[0-9]+(?:\\.[0-9]+)+\\.zip)",
+            charset = "utf-8",
+            enabled = true,
+            note = "Fixes Qualcomm libnicm_netlink.so messageQuery() missing NLM_F_MULTI recvfrom loop (VoWiFi + VPN ip rules fix for Nothing A059)"
+        ),
+        ParserRule(
+            targetRecordId = "mod:mihomo_proxy",
+            packageOrModuleId = "mihomo_proxy",
+            displayName = "Mihomo Local Proxy (AdGuard Split)",
+            sourceType = SourceType.CUSTOM_URL,
+            entryType = EntryType.KERNELSU_MODULE,
+            updatePolicy = UpdatePolicy.AUTO,
+            sourceUrl = "https://github.com/evil-raider/AdGuardSplitProxy/tree/main/ksu-module",
+            versionRegex = "mihomo-proxy-ksu-v([0-9]+(?:\\.[0-9]+)+)\\.zip",
+            downloadUrlRegex = "(/evil-raider/AdGuardSplitProxy/(?:blob|raw)/main/ksu-module/mihomo-proxy-ksu-v[0-9]+(?:\\.[0-9]+)+\\.zip)",
+            charset = "utf-8",
+            enabled = true,
+            note = "Root Mihomo proxy daemon on 127.0.0.1:7891 (Wi-Fi) & 7892 (Mobile) + Zashboard WebUI (no iptables/TUN)"
+        )
+    )
 
     /** Exact package corrections from earlier v1.0.0 seed guesses. */
     val LEGACY_SEED_PACKAGE_FIXES = mapOf(

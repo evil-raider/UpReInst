@@ -711,14 +711,15 @@ class UpReInstUnitTest {
         val parsed = ru.evilraider.upreinst.data.RulePackManager
             .parseRulePackBytes(packFile.readBytes(), packFile.name)
             .getOrThrow()
-        assertEquals(24, parsed.size)
+        assertEquals(31, parsed.size)
         assertTrue(parsed.any { it.packageOrModuleId == "com.opera.browser" && it.scanLastPages == 7 })
-        assertTrue(parsed.all { it.backupSourceUrl.isBlank() })
+        assertTrue(parsed.any { it.packageOrModuleId == "ru.dublgis.dgismobile" && it.preferModder == "runner24" })
+        assertTrue(parsed.any { it.targetRecordId == "mod:nicm_netlink_vowifi_fix" })
         assertTrue(parsed.all { it.updatePolicy != null })
 
         val adguardRule = parsed.first { it.packageOrModuleId == "com.adguard.android" }
         assertEquals(SourceType.CUSTOM_URL, adguardRule.sourceType)
-        assertEquals(UpdatePolicy.MANUAL, adguardRule.updatePolicy)
+        assertEquals(UpdatePolicy.AUTO, adguardRule.updatePolicy)
         assertEquals("https://adguard.com/ru/welcome.html", adguardRule.sourceUrl)
         val agRes = ru.evilraider.upreinst.data.RuleEngine.applyHtmlRule(
             """<div>AdGuard для Android, версия 4.16, пробный период 14 дней</div>""",
@@ -730,7 +731,7 @@ class UpReInstUnitTest {
 
         val skvalexRule = parsed.first { it.packageOrModuleId == "org.skvalex.cr" }
         assertEquals(SourceType.CUSTOM_URL, skvalexRule.sourceType)
-        assertEquals(UpdatePolicy.MANUAL, skvalexRule.updatePolicy)
+        assertEquals(UpdatePolicy.AUTO, skvalexRule.updatePolicy)
         assertEquals("https://callrecorder.skvalex.com/get?hl=ru", skvalexRule.sourceUrl)
         val skRes = ru.evilraider.upreinst.data.RuleEngine.applyHtmlRule(
             """<p style="white-space:pre-wrap;">версия <b>3.8.2</b>:</p>""",
@@ -742,7 +743,7 @@ class UpReInstUnitTest {
 
         val mihomoRule = parsed.first { it.targetRecordId == "mod:mihomo_proxy" }
         assertEquals(SourceType.CUSTOM_URL, mihomoRule.sourceType)
-        assertEquals(UpdatePolicy.MANUAL, mihomoRule.updatePolicy)
+        assertEquals(UpdatePolicy.AUTO, mihomoRule.updatePolicy)
         assertEquals(ru.evilraider.upreinst.data.EntryType.KERNELSU_MODULE, mihomoRule.entryType)
         assertEquals("https://github.com/evil-raider/AdGuardSplitProxy/tree/main/ksu-module", mihomoRule.sourceUrl)
         val mhRes = ru.evilraider.upreinst.data.RuleEngine.applyHtmlRule(
@@ -752,6 +753,10 @@ class UpReInstUnitTest {
         )
         assertEquals(null, mhRes.error)
         assertEquals("1.0.7", mhRes.version)
+        assertEquals(
+            "https://github.com/evil-raider/AdGuardSplitProxy/raw/main/ksu-module/mihomo-proxy-ksu-v1.0.7.zip",
+            mhRes.downloadUrl
+        )
 
         val touchpalRule = parsed.first { it.targetRecordId == "seed:touchpal_mod" }
         assertEquals(SourceType.FOUR_PDA, touchpalRule.sourceType)
@@ -762,7 +767,7 @@ class UpReInstUnitTest {
         )
 
         val iconifyRule = parsed.first { it.targetRecordId == "seed:iconify" }
-        assertEquals("com.drdisagree.iconify.foss", iconifyRule.packageOrModuleId)
+        assertEquals("com.drdisagree.iconify", iconifyRule.packageOrModuleId)
         assertEquals(ru.evilraider.upreinst.data.EntryType.APP, iconifyRule.entryType)
         assertEquals(SourceType.GITHUB, iconifyRule.sourceType)
         assertEquals(UpdatePolicy.AUTO, iconifyRule.updatePolicy)
@@ -770,7 +775,7 @@ class UpReInstUnitTest {
 
         val pingToolsRule = parsed.first { it.targetRecordId == "app:ua.com.streamsoft.pingtoolspro" }
         assertEquals(SourceType.FOUR_PDA, pingToolsRule.sourceType)
-        assertEquals(UpdatePolicy.MANUAL, pingToolsRule.updatePolicy)
+        assertEquals(UpdatePolicy.AUTO, pingToolsRule.updatePolicy)
         assertEquals("https://4pda.to/forum/index.php?showtopic=398433", pingToolsRule.sourceUrl)
     }
 
@@ -1063,5 +1068,253 @@ class UpReInstUnitTest {
         val parsedRs = SourceClients.parseRuStoreCatalogHtml(htmlWithHeadMeta, "ru.sberbankmobile")
         assertEquals(987654L, parsedRs?.appId)
         assertEquals("17.20.0", parsedRs?.versionName)
+    }
+
+    @Test
+    fun backupFilterRulesNeedingRestorePreservesIdenticalAndAppliesMissingOrChanged() {
+        val existingRule = ru.evilraider.upreinst.data.ParserRule(
+            targetRecordId = "",
+            packageOrModuleId = "com.cpuid.cpu_z",
+            displayName = "",
+            sourceType = SourceType.FOUR_PDA,
+            sourceUrl = "https://4pda.to/forum/index.php?showtopic=472281",
+            assetRegex = "balatan",
+            preferModder = "Balatan",
+            requireModKeywords = true
+        )
+        val recWithRule = AppRecord(
+            id = "seed:cpuz",
+            displayName = "CPU-Z",
+            packageOrModuleId = "com.cpuid.cpu_z",
+            sourceType = SourceType.FOUR_PDA,
+            sourceUrl = "https://4pda.to/forum/index.php?showtopic=472281",
+            assetRegex = "balatan",
+            preferredModder = "Balatan",
+            customRule = existingRule
+        )
+        val recWithoutRule = AppRecord(
+            id = "app:ru.dublgis.dgismobile",
+            displayName = "2GIS",
+            packageOrModuleId = "ru.dublgis.dgismobile",
+            sourceType = SourceType.FOUR_PDA
+        )
+
+        // Round-trip via RulePackManager.exportRulesJson -> parseRulesJson should need 0 re-applies
+        val exported = ru.evilraider.upreinst.data.RulePackManager.exportRulesJson(listOf(recWithRule, recWithoutRule))
+        val parsed = ru.evilraider.upreinst.data.RulePackManager.parseRulesJson(exported)
+        assertEquals(1, parsed.size)
+        val unchanged = ru.evilraider.upreinst.backup.BackupManager.filterRulesNeedingRestore(
+            parsed,
+            listOf(recWithRule, recWithoutRule)
+        )
+        assertTrue("Identical rule already in records.json should be skipped", unchanged.isEmpty())
+
+        // Missing rule on recWithoutRule and modified rule on recWithRule must be included
+        val editedRule = parsed[0].copy(preferModder = "wstxda")
+        val missingRule = ru.evilraider.upreinst.data.ParserRule(
+            targetRecordId = "app:ru.dublgis.dgismobile",
+            packageOrModuleId = "ru.dublgis.dgismobile",
+            displayName = "2GIS",
+            sourceType = SourceType.FOUR_PDA,
+            requireModKeywords = true
+        )
+        val toApply = ru.evilraider.upreinst.backup.BackupManager.filterRulesNeedingRestore(
+            listOf(editedRule, missingRule),
+            listOf(recWithRule, recWithoutRule)
+        )
+        assertEquals(2, toApply.size)
+        assertEquals("wstxda", toApply[0].preferModder)
+        assertEquals("app:ru.dublgis.dgismobile", toApply[1].targetRecordId)
+    }
+
+    @Test
+    fun pmInstallTreatsDexoptBaselineProfWarningWithZeroExitAsSuccess() {
+        val okStandard = ru.evilraider.upreinst.root.ShellResult(0, "Success", "")
+        assertTrue(RootShell.isPmInstallSuccess(okStandard))
+
+        val operaDexoptWarning = ru.evilraider.upreinst.root.ShellResult(
+            exitCode = 0,
+            stdout = "Warning: Error occurred during dexopt when processing external profiles:\n" +
+                "  Failed to load profile 'assets/art-profile/baseline.prof': The profile does not match the APK\n" +
+                "Completed with warning(s)",
+            stderr = ""
+        )
+        assertTrue(RootShell.isPmInstallSuccess(operaDexoptWarning))
+
+        val realFail = ru.evilraider.upreinst.root.ShellResult(1, "Failure [INSTALL_FAILED_INVALID_APK]", "")
+        assertFalse(RootShell.isPmInstallSuccess(realFail))
+
+        val zeroWithoutCompletion = ru.evilraider.upreinst.root.ShellResult(0, "", "Error: no session")
+        assertFalse(RootShell.isPmInstallSuccess(zeroWithoutCompletion))
+    }
+
+    @Test
+    fun upstreamGitHubTagCompareHandlesMergedUnmergedAndOldSideTag() {
+        // 1) Lawndesk: ahead_by == 0 -> already merged into fork
+        val mergedJson = org.json.JSONObject("""{"status":"behind","ahead_by":0,"behind_by":2}""")
+        assertFalse(SourceClients.evaluateTagCompareUnmerged(mergedJson))
+
+        // 2) NothingTweaks v4.1: ahead_by == 78, tag commit Dec 1 > fork sync Aug 28 -> unmerged update
+        val unmergedJson = org.json.JSONObject(
+            """{
+                "status":"diverged",
+                "ahead_by":78,
+                "behind_by":7,
+                "commits":[{"commit":{"committer":{"date":"2026-12-01T08:22:11Z"}}}]
+            }"""
+        )
+        val augSyncMs = java.time.Instant.parse("2026-08-28T05:26:29Z").toEpochMilli()
+        assertTrue(SourceClients.evaluateTagCompareUnmerged(unmergedJson, "2026-12-01T08:25:37Z", augSyncMs))
+
+        // 3) Iconify v8.0.0: side-branch tag from May 23 while fork synced beta on Nov 17 -> superseded (false)
+        val sideTagJson = org.json.JSONObject(
+            """{
+                "status":"diverged",
+                "ahead_by":3,
+                "behind_by":241,
+                "commits":[{"commit":{"committer":{"date":"2026-05-23T14:37:28Z"}}}]
+            }"""
+        )
+        val novSyncMs = java.time.Instant.parse("2026-11-17T13:11:36Z").toEpochMilli()
+        assertFalse(SourceClients.evaluateTagCompareUnmerged(sideTagJson, "2026-05-23T14:37:47Z", novSyncMs))
+    }
+
+    @Test
+    fun fourPdaHandlesPlaceholder999MultiApkPostAndEmojiAuthors() {
+        // 1) Placeholder 999.9 in Avito header falls back to real version 1.35.0 and secondary newer modder beats older archive
+        val avitoHeaderHtml = """
+            <div data-post="100">
+                <div class="post_body">
+                    <div class="post-block spoil"><div class="block-title">Модификации</div><div class="block-body">
+                        <b>Версия: 238.0</b> <a href="https://4pda.to/forum/index.php?showtopic=314451&amp;view=findpost&amp;p=146000000">Avito_238.0 (pabushabi)</a><br>
+                        <b>Версия: 232.0</b> <a href="https://4pda.to/forum/index.php?showtopic=314451&amp;view=findpost&amp;p=144903332">Avito_232.0 (Black Viper)</a><br>
+                        <b>Версия: 999.9 M`s</b> <a href="https://4pda.to/forum/index.php?showtopic=314451&amp;view=findpost&amp;p=115631723">С уведомлениями, на основе build 1.35.0 (Алексей МОДНЫЙ)</a>
+                    </div></div>
+                </div>
+            </div>
+        """.trimIndent()
+        val avitoCands = ru.evilraider.upreinst.net.FourPdaParser.parseHeaderCandidates(
+            topicHtml = avitoHeaderHtml,
+            topicId = "314451",
+            patterns = listOf("black\\s*viper", "pabushabi"),
+            preferredAbi = "arm64-v8a",
+            preferredModder = "Black Viper",
+            installedVersion = "236.1",
+            spoilerHint = "Модификации",
+            requireModKeywords = true
+        )
+        val modny = avitoCands.first { it.postId == 115631723L }
+        assertEquals("1.35.0", modny.version)
+        assertFalse(modny.matchedPattern)
+
+        val (topAvito, _) = ru.evilraider.upreinst.net.FourPdaParser.selectTopCandidates(avitoCands, emptyList())
+        val bestAvito = topAvito.filter { it.matchedPattern }.first()
+        assertEquals("238.0", bestAvito.version)
+        assertEquals("pabushabi", bestAvito.author)
+
+        // 2) Multi-APK post: USB_Camera_Pro v12.3.5 is not hijacked by IP_Camera_Pro v29.3.3 in the same post
+        val multiApkHtml = """
+            <div data-post="1"><div class="post_body">Шапка</div></div>
+            <div data-post="146341754">
+                <span class="post_nick"><a title="Вставить ник">С.К.</a></span>
+                <div class="post_body">
+                    Проверяйте..<br>
+                    <a href="https://4pda.to/forum/dl/post/1/min.sdk30.USB_Camera_Pro_v12.3.5%5BPAID%5D_ApplicazioniCR.apk">min.sdk30.USB_Camera_Pro_v12.3.5[PAID]_ApplicazioniCR.apk</a><br>
+                    <a href="https://4pda.to/forum/dl/post/2/min.sdk30.USB_Dual_Camera_Pro_v11.7.2%5BPAID%5D_ApplicazioniCR.apk">min.sdk30.USB_Dual_Camera_Pro_v11.7.2[PAID]_ApplicazioniCR.apk</a><br>
+                    <a href="https://4pda.to/forum/dl/post/3/min.sdk21.IP_Camera_Pro_v29.3.3%5BPAID%5D_ApplicazioniCR.apk">min.sdk21.IP_Camera_Pro_v29.3.3[PAID]_ApplicazioniCR.apk</a>
+                </div>
+            </div>
+        """.trimIndent()
+        val usbCands = ru.evilraider.upreinst.net.FourPdaParser.parsePagePostsCandidates(
+            pageHtml = multiApkHtml,
+            topicId = "948561",
+            patterns = listOf("USB[_\\s+]+Camera[_\\s+]+Pro"),
+            preferredAbi = "arm64-v8a",
+            installedVersion = "12.0.9",
+            requireModKeywords = true
+        )
+        val matchedUsb = usbCands.filter { it.matchedPattern }
+        assertEquals(1, matchedUsb.size)
+        assertEquals("12.3.5", matchedUsb[0].version)
+
+        // 3) Author extraction with flag emoji and apostrophe
+        assertEquals("NURIK", ru.evilraider.upreinst.net.FourPdaParser.extractAuthor("", "Paid Mod (Android 9+) (NURIK 🇰🇿)"))
+        assertEquals("Number one'", ru.evilraider.upreinst.net.FourPdaParser.extractAuthor("", "Paid Mod (Number one')"))
+    }
+
+    @Test
+    fun githubFolderRulePicksNewestZipAndRewritesBlobToRaw() {
+        val dirHtml = """
+            <html><body>
+            <a href="/evil-raider/AdGuardSplitProxy/blob/main/nicm-vowifi-ksu-module/nicm_netlink_vowifi_fix_ksu-v1.0.zip">nicm_netlink_vowifi_fix_ksu-v1.0.zip</a>
+            <a href="/evil-raider/AdGuardSplitProxy/blob/main/nicm-vowifi-ksu-module/nicm_netlink_vowifi_fix_ksu-v1.2.zip">nicm_netlink_vowifi_fix_ksu-v1.2.zip</a>
+            </body></html>
+        """.trimIndent()
+        val rule = ru.evilraider.upreinst.data.PresetSeedData.curatedRulesV1013()
+            .first { it.targetRecordId == "mod:nicm_netlink_vowifi_fix" }
+        val res = ru.evilraider.upreinst.data.RuleEngine.applyHtmlRule(
+            html = dirHtml,
+            baseUrl = rule.sourceUrl,
+            rule = rule
+        )
+        assertEquals("1.2", res.version)
+        assertEquals(
+            "https://github.com/evil-raider/AdGuardSplitProxy/raw/main/nicm-vowifi-ksu-module/nicm_netlink_vowifi_fix_ksu-v1.2.zip",
+            res.downloadUrl
+        )
+
+        // evil-raider/* repo is automatically recognized as personal LLM build
+        val rec = AppRecord(
+            id = "app:org.readera",
+            displayName = "ReadEra",
+            sourceType = SourceType.GITHUB,
+            sourceUrl = "https://github.com/evil-raider/readera-mod/releases",
+            isLlmFork = false
+        )
+        assertTrue(rec.isLlm)
+    }
+
+    @Test
+    fun builtInDefaultsHandleApksAndGitHubDirectories() {
+        // 1) GitHub releases with .apks split bundle + .sha256 pick .apks automatically without regex
+        val assets = org.json.JSONArray(
+            """[
+                {"name":"ReadEra-26.12.04.apks.sha256","browser_download_url":"https://example.com/ReadEra.apks.sha256"},
+                {"name":"ReadEra-26.12.04.apks","browser_download_url":"https://example.com/ReadEra.apks"}
+            ]"""
+        )
+        val picked = SourceClients.pickBestAsset(assets, ru.evilraider.upreinst.data.EntryType.APP, emptyList())
+        assertEquals("ReadEra-26.12.04.apks", picked?.second)
+
+        // 2) Native GitHub directory (/tree/<branch>/<dir>) support without custom HTML rules
+        val treeRef = SourceClients.extractGitHubTreeRef(
+            "https://github.com/evil-raider/AdGuardSplitProxy/tree/main/nicm-vowifi-ksu-module"
+        )
+        assertEquals("evil-raider/AdGuardSplitProxy", treeRef?.ownerRepo)
+        assertEquals("main", treeRef?.branch)
+        assertEquals("nicm-vowifi-ksu-module", treeRef?.path)
+
+        val dirJson = """[
+            {"type":"file","name":"README.md","download_url":"https://raw.githubusercontent.com/a/b/main/README.md"},
+            {"type":"file","name":"nicm_netlink_vowifi_fix_ksu-v1.0.zip","download_url":"https://raw.githubusercontent.com/a/b/main/v1.0.zip"},
+            {"type":"file","name":"nicm_netlink_vowifi_fix_ksu-v1.3.zip","download_url":"https://raw.githubusercontent.com/a/b/main/v1.3.zip"}
+        ]"""
+        val dirRel = SourceClients.parseGitHubDirectoryContents(
+            jsonText = dirJson,
+            entryType = ru.evilraider.upreinst.data.EntryType.KERNELSU_MODULE
+        )
+        assertEquals("1.3", dirRel?.tag)
+        assertEquals("https://raw.githubusercontent.com/a/b/main/v1.3.zip", dirRel?.assetUrl)
+
+        val customDirRec = AppRecord(
+            id = "mod:test_dir",
+            displayName = "Test Dir Mod",
+            entryType = ru.evilraider.upreinst.data.EntryType.KERNELSU_MODULE,
+            sourceType = SourceType.CUSTOM_URL,
+            sourceUrl = "https://github.com/evil-raider/AdGuardSplitProxy/tree/main/nicm-vowifi-ksu-module"
+        )
+        assertTrue(customDirRec.supportsRootAutoInstall())
+        assertTrue(ru.evilraider.upreinst.net.UpdateEngine.needsNetworkCheck(customDirRec))
+        assertEquals(null, ru.evilraider.upreinst.net.UpdateEngine.canRunFullCycleReason(customDirRec))
     }
 }

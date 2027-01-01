@@ -119,6 +119,13 @@ object RootShell {
         if (isRootAvailable(useCache = true)) Result.success(Unit)
         else Result.failure(IllegalStateException("Root-доступ отсутствует (фоллбэк отключён)"))
 
+    internal fun isPmInstallSuccess(res: ShellResult): Boolean {
+        if (!res.isSuccess) return false
+        val out = res.combined
+        return out.contains("Success", ignoreCase = true) ||
+            out.contains("Completed with warning", ignoreCase = true)
+    }
+
     fun installApk(apkFile: File): Result<Unit> {
         requireRoot().getOrElse { return Result.failure(it) }
         if (!apkFile.exists() || apkFile.length() == 0L) {
@@ -138,8 +145,12 @@ object RootShell {
         if (res.exitCode == -1) {
             exec("rm -f $dst", timeoutSec = 10)
         }
-        return if (res.isSuccess && res.stdout.contains("Success", ignoreCase = true)) {
-            AppLog.log(TAG, "APK installed OK: ${apkFile.name}")
+        return if (isPmInstallSuccess(res)) {
+            if (res.combined.contains("Warning", ignoreCase = true)) {
+                AppLog.warn(TAG, "APK installed with pm warning (${apkFile.name}): ${res.combined.take(300)}")
+            } else {
+                AppLog.log(TAG, "APK installed OK: ${apkFile.name}")
+            }
             Result.success(Unit)
         } else {
             val msg = res.combined.ifBlank { "pm install вернул код ${res.exitCode}" }
@@ -225,8 +236,12 @@ object RootShell {
             if (res.exitCode == -1) {
                 exec("rm -rf ${quote(remoteDir)}", timeoutSec = 10)
             }
-            return if (res.isSuccess && res.stdout.contains("Success", ignoreCase = true)) {
-                AppLog.log(TAG, "Split-APK installed OK: ${file.name}")
+            return if (isPmInstallSuccess(res)) {
+                if (res.combined.contains("Warning", ignoreCase = true)) {
+                    AppLog.warn(TAG, "Split-APK installed with pm warning (${file.name}): ${res.combined.take(300)}")
+                } else {
+                    AppLog.log(TAG, "Split-APK installed OK: ${file.name}")
+                }
                 Result.success(Unit)
             } else {
                 val msg = res.combined.ifBlank { "pm install-commit вернул код ${res.exitCode}" }

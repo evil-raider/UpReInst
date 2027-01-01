@@ -92,6 +92,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
     private fun runMigrations() {
         val migV105Done = getKvString("mig_v105_4pda_mods") == "1"
         val migV1012Done = getKvString("mig_v1012_gp_and_seeds") == "1"
+        val migV1013Done = getKvString("mig_v1013_rules_and_fixes") == "1"
         val current = getAllRecordsInternal()
         val byPkgLower = current.filter { it.packageOrModuleId.isNotBlank() }
             .associateBy { it.packageOrModuleId.lowercase() }
@@ -128,6 +129,21 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
             }
             if (updated.upstreamRepo.isNotBlank() && !updated.isLlmFork) {
                 updated = updated.copy(isLlmFork = true)
+            }
+            // Clear false-positive Android 14+ ART baseline.prof dexopt warning stored as lastError
+            if (updated.lastError.contains("Completed with warning", ignoreCase = true)) {
+                updated = updated.copy(lastError = "")
+            }
+            // Clear stale signature-mismatch deferrals on personal LLM builds
+            if (updated.isLlm && (updated.pendingAltModDetectedAtMs > 0L || updated.manualReason.startsWith("Другой мододел"))) {
+                updated = updated.copy(
+                    pendingAltModVersion = "",
+                    pendingAltModUrl = "",
+                    pendingAltModAuthor = "",
+                    pendingAltModDetectedAtMs = 0L,
+                    needsManualReview = if (updated.manualReason.startsWith("Другой мододел")) false else updated.needsManualReview,
+                    manualReason = if (updated.manualReason.startsWith("Другой мододел")) "" else updated.manualReason
+                )
             }
             // One-time v1.0.5 migration: mark user's known 4PDA mods as FOUR_PDA (not RuStore/Play/UNKNOWN)
             if (!migV105Done && rec.id in PresetSeedData.FOUR_PDA_MOD_SEED_IDS) {
@@ -215,6 +231,54 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
             }
         }
 
+        if (!migV1013Done) {
+            val working = current.filterNot { it.id in toDelete }.map { toUpsert[it.id] ?: it }
+            for (rule in PresetSeedData.curatedRulesV1013()) {
+                val match = working.firstOrNull { r ->
+                    rule.targetRecordId.isNotBlank() && r.id == rule.targetRecordId
+                } ?: working.firstOrNull { r ->
+                    rule.packageOrModuleId.isNotBlank() &&
+                        r.packageOrModuleId.equals(rule.packageOrModuleId, ignoreCase = true)
+                } ?: continue
+                val keepPolicy = if (match.updatePolicy == UpdatePolicy.EXCLUDED || match.updatePolicy == UpdatePolicy.FREEZE) {
+                    match.updatePolicy
+                } else {
+                    rule.updatePolicy ?: match.updatePolicy
+                }
+                val syncedRule = rule.copy(targetRecordId = match.id, updatePolicy = keepPolicy)
+                val clearLatest = match.sourceType != (rule.sourceType ?: match.sourceType) ||
+                    ru.evilraider.upreinst.net.FourPdaParser.isPlaceholderVersion(match.latestVersion) ||
+                    match.lastError.contains("Скачан другой пакет")
+                val patched = match.copy(
+                    sourceType = rule.sourceType ?: match.sourceType,
+                    entryType = rule.entryType ?: match.entryType,
+                    updatePolicy = keepPolicy,
+                    sourceUrl = rule.sourceUrl.ifBlank { match.sourceUrl },
+                    backupSourceUrl = rule.backupSourceUrl.ifBlank { match.backupSourceUrl },
+                    assetRegex = rule.assetRegex,
+                    assetRegex2 = rule.assetRegex2,
+                    assetRegex3 = rule.assetRegex3,
+                    preferredModder = rule.preferModder,
+                    note = match.note.ifBlank { rule.note },
+                    customRule = syncedRule,
+                    latestVersion = if (clearLatest) "" else match.latestVersion,
+                    latestAssetUrl = if (clearLatest) "" else match.latestAssetUrl,
+                    hasAutoUpdateReady = if (clearLatest) false else match.hasAutoUpdateReady,
+                    pendingAltModVersion = "",
+                    pendingAltModUrl = "",
+                    pendingAltModAuthor = "",
+                    pendingAltModDetectedAtMs = 0L,
+                    lastError = "",
+                    needsManualReview = false,
+                    manualReason = ""
+                )
+                if (patched != match) {
+                    toUpsert[patched.id] = patched
+                    changed = true
+                }
+            }
+        }
+
         if (changed) {
             val db = writableDatabase
             db.beginTransaction()
@@ -240,6 +304,9 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         }
         if (!migV1012Done) {
             putKvString("mig_v1012_gp_and_seeds", "1")
+        }
+        if (!migV1013Done) {
+            putKvString("mig_v1013_rules_and_fixes", "1")
         }
     }
 

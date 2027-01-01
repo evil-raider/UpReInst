@@ -280,25 +280,52 @@ object SourceClients {
         }
     }
 
+    private val cachedDefaultBranches = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     fun fetchGitHubLatestRelease(
         ownerRepo: String,
         entryType: EntryType,
         assetRegex: String,
         githubToken: String = "",
         preferredAbi: String = "auto",
-        assetRegexes: List<String> = emptyList()
+        assetRegexes: List<String> = emptyList(),
+        allowTagFallback: Boolean = false
     ): Result<ReleaseInfo> = runCatching {
         val latestUrl = "https://api.github.com/repos/$ownerRepo/releases/latest"
         val jsonText = executeGet(latestUrl, githubToken = githubToken).getOrElse {
             // Fallback to /releases in case repo only has prereleases
             executeGet("https://api.github.com/repos/$ownerRepo/releases?per_page=5", githubToken = githubToken)
-                .getOrThrow()
+                .getOrElse { relErr ->
+                    if (!allowTagFallback) throw relErr
+                    "[]"
+                }
+        }
+
+        if (jsonText.trimStart().startsWith("[")) {
+            val arr = JSONArray(jsonText)
+            if (arr.length() == 0) {
+                if (allowTagFallback) {
+                    val tagsJson = executeGet(
+                        "https://api.github.com/repos/$ownerRepo/tags?per_page=1",
+                        githubToken = githubToken
+                    ).getOrThrow()
+                    val tagsArr = JSONArray(tagsJson)
+                    if (tagsArr.length() == 0) throw IllegalStateException("У $ownerRepo нет релизов и тегов")
+                    val tagObj = tagsArr.getJSONObject(0)
+                    val tagName = tagObj.optString("name").trim()
+                    if (tagName.isBlank()) throw IllegalStateException("У $ownerRepo пустой тег")
+                    return@runCatching ReleaseInfo(
+                        tag = tagName,
+                        name = tagName,
+                        htmlUrl = "https://github.com/$ownerRepo/releases/tag/$tagName"
+                    )
+                }
+                throw IllegalStateException("У $ownerRepo нет релизов")
+            }
         }
 
         val releaseObj = if (jsonText.trimStart().startsWith("[")) {
-            val arr = JSONArray(jsonText)
-            if (arr.length() == 0) throw IllegalStateException("У $ownerRepo нет релизов")
-            arr.getJSONObject(0)
+            JSONArray(jsonText).getJSONObject(0)
         } else {
             JSONObject(jsonText)
         }
@@ -319,6 +346,189 @@ object SourceClients {
             assetName = picked?.second.orEmpty(),
             htmlUrl = htmlUrl,
             publishedAt = publishedAt
+        )
+    }
+
+    private fun fetchRepoDefaultBranch(ownerRepo: String, githubToken: String): String {
+        cachedDefaultBranches[ownerRepo]?.let { return it }
+        val json = executeGet("https://api.github.com/repos/$ownerRepo", githubToken = githubToken).getOrThrow()
+        val branch = JSONObject(json).optString("default_branch").trim().ifBlank { "main" }
+        cachedDefaultBranches[ownerRepo] = branch
+        return branch
+    }
+
+    /**
+     * Checks via GitHub Compare API whether [upstreamTag] is not yet merged into [forkOwnerRepo]'s
+     * default branch. Ignores unreleased upstream commits (strictly compares against [upstreamTag])
+     * and suppresses old side-branch tags that predate the fork's latest upstream sync point.
+     */
+    fun isUpstreamTagUnmergedInFork(
+        forkOwnerRepo: String,
+        upstreamOwnerRepo: String,
+        upstreamTag: String,
+        upstreamPublishedAt: String = "",
+        githubToken: String = ""
+    ): Result<Boolean> = runCatching {
+        require(forkOwnerRepo.contains("/") && upstreamOwnerRepo.contains("/")) { "Invalid repo slug" }
+        require(upstreamTag.isNotBlank()) { "Empty upstreamTag" }
+        val forkOwner = forkOwnerRepo.substringBefore('/').trim()
+        val forkBranch = fetchRepoDefaultBranch(forkOwnerRepo, githubToken)
+        val encodedTag = java.net.URLEncoder.encode(upstreamTag.trim(), "UTF-8").replace("+", "%20")
+        val tagCompareUrl = "https://api.github.com/repos/$upstreamOwnerRepo/compare/$forkOwner:$forkBranch...$encodedTag"
+        val tagCompareJson = executeGet(tagCompareUrl, githubToken = githubToken).getOrThrow()
+
+        val tagObj = JSONObject(tagCompareJson)
+        val aheadBy = tagObj.optInt("ahead_by", 0)
+        if (aheadBy <= 0) return@runCatching false
+
+        // Verify the tag does not predate the fork's latest upstream sync commit (e.g. side-branch release tags)
+        val syncDateMs = runCatching {
+            val upBranch = fetchRepoDefaultBranch(upstreamOwnerRepo, githubToken)
+            val branchCompareUrl = "https://api.github.com/repos/$upstreamOwnerRepo/compare/$forkOwner:$forkBranch...$upBranch"
+            val branchCompareJson = executeGet(branchCompareUrl, githubToken = githubToken).getOrThrow()
+            extractMergeBaseEpochMs(JSONObject(branchCompareJson))
+        }.getOrDefault(0L)
+
+        evaluateTagCompareUnmerged(tagObj, upstreamPublishedAt, syncDateMs)
+    }
+
+    internal fun extractMergeBaseEpochMs(compareObj: JSONObject): Long {
+        val dateStr = compareObj.optJSONObject("merge_base_commit")
+            ?.optJSONObject("commit")
+            ?.let { c ->
+                c.optJSONObject("committer")?.optString("date").orEmpty()
+                    .ifBlank { c.optJSONObject("author")?.optString("date").orEmpty() }
+            }.orEmpty()
+        return parseFlexibleIsoDateMs(dateStr)
+    }
+
+    internal fun evaluateTagCompareUnmerged(
+        tagCompareObj: JSONObject,
+        upstreamPublishedAt: String = "",
+        forkUpstreamSyncEpochMs: Long = 0L
+    ): Boolean {
+        val aheadBy = tagCompareObj.optInt("ahead_by", 0)
+        if (aheadBy <= 0) return false
+        if (forkUpstreamSyncEpochMs <= 0L) return true
+
+        val commitsArr = tagCompareObj.optJSONArray("commits")
+        val lastCommitDateStr = if (commitsArr != null && commitsArr.length() > 0) {
+            commitsArr.optJSONObject(commitsArr.length() - 1)
+                ?.optJSONObject("commit")
+                ?.let { c ->
+                    c.optJSONObject("committer")?.optString("date").orEmpty()
+                        .ifBlank { c.optJSONObject("author")?.optString("date").orEmpty() }
+                }.orEmpty()
+        } else ""
+        val tagEpochMs = parseFlexibleIsoDateMs(lastCommitDateStr)
+            .takeIf { it > 0L }
+            ?: parseFlexibleIsoDateMs(upstreamPublishedAt)
+        // If we know both the fork's upstream sync date and the tag date, require tag > sync date
+        return if (tagEpochMs > 0L) tagEpochMs > forkUpstreamSyncEpochMs else true
+    }
+
+    data class GitHubTreeRef(
+        val ownerRepo: String,
+        val branch: String,
+        val path: String
+    )
+
+    private val GH_TREE_URL_REGEX = Regex(
+        """https?://github\.com/([A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+)/tree/([^/?#]+)/([^?#]+)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun extractGitHubTreeRef(url: String): GitHubTreeRef? {
+        val m = GH_TREE_URL_REGEX.find(url.trim()) ?: return null
+        val ownerRepo = m.groupValues[1]
+        val branch = m.groupValues[2].trim('/')
+        val path = m.groupValues[3].trim('/')
+        if (ownerRepo.isBlank() || branch.isBlank() || path.isBlank()) return null
+        return GitHubTreeRef(ownerRepo, branch, path)
+    }
+
+    fun fetchGitHubDirectoryLatest(
+        treeRef: GitHubTreeRef,
+        entryType: EntryType,
+        assetRegexes: List<String> = emptyList(),
+        githubToken: String = "",
+        preferredAbi: String = "auto"
+    ): Result<ReleaseInfo> = runCatching {
+        val encodedPath = treeRef.path.split('/').joinToString("/") {
+            java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20")
+        }
+        val encodedBranch = java.net.URLEncoder.encode(treeRef.branch, "UTF-8").replace("+", "%20")
+        val apiUrl = "https://api.github.com/repos/${treeRef.ownerRepo}/contents/$encodedPath?ref=$encodedBranch"
+        val jsonText = executeGet(apiUrl, githubToken = githubToken).getOrThrow()
+        parseGitHubDirectoryContents(jsonText, entryType, assetRegexes, preferredAbi)
+            ?: throw IllegalStateException("В папке ${treeRef.path} не найдено подходящих файлов")
+    }
+
+    fun parseGitHubDirectoryContents(
+        jsonText: String,
+        entryType: EntryType,
+        assetRegexes: List<String> = emptyList(),
+        preferredAbi: String = "auto"
+    ): ReleaseInfo? {
+        val arr = JSONArray(jsonText.trim())
+        val items = mutableListOf<Triple<String, String, String>>() // downloadUrl, name, htmlUrl
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            if (!obj.optString("type").equals("file", ignoreCase = true)) continue
+            val name = obj.optString("name").trim()
+            val dlUrl = obj.optString("download_url").trim()
+            val htmlUrl = obj.optString("html_url").trim()
+            if (name.isNotBlank() && dlUrl.isNotBlank()) {
+                items.add(Triple(dlUrl, name, htmlUrl))
+            }
+        }
+        if (items.isEmpty()) return null
+
+        val extFiltered = if (entryType == EntryType.KERNELSU_MODULE) {
+            items.filter { it.second.endsWith(".zip", ignoreCase = true) }
+        } else {
+            items.filter {
+                it.second.endsWith(".apk", ignoreCase = true) ||
+                    it.second.endsWith(".apks", ignoreCase = true)
+            }
+        }
+        if (extFiltered.isEmpty()) return null
+
+        val activePatterns = assetRegexes.filter { it.isNotBlank() }
+        val filtered = if (activePatterns.isNotEmpty()) {
+            var matched: List<Triple<String, String, String>> = emptyList()
+            for (pat in activePatterns) {
+                val hits = extFiltered.filter { RuleEngine.matchesPattern(it.second, pat) }
+                if (hits.isNotEmpty()) {
+                    matched = hits
+                    break
+                }
+            }
+            if (matched.isEmpty()) return null
+            matched
+        } else {
+            extFiltered
+        }
+
+        val withVer = filtered.map { item ->
+            item to VersionComparator.extractFirstVersion(item.second).orEmpty()
+        }
+        val bestVer = withVer.map { it.second }.filter { it.isNotBlank() }
+            .maxWithOrNull { a, b -> VersionComparator.compare(a, b) }
+            .orEmpty()
+        val bestGroup = if (bestVer.isNotBlank()) {
+            withVer.filter { VersionComparator.isSameVersion(it.second, bestVer) }.map { it.first }
+        } else {
+            filtered
+        }
+        val pickedPair = pickByAbiAndRelease(bestGroup.map { it.first to it.second }, preferredAbi)
+        val pickedTriple = bestGroup.first { it.first == pickedPair.first && it.second == pickedPair.second }
+        return ReleaseInfo(
+            tag = bestVer.ifBlank { pickedTriple.second },
+            name = pickedTriple.second,
+            assetUrl = pickedTriple.first,
+            assetName = pickedTriple.second,
+            htmlUrl = pickedTriple.third
         )
     }
 
@@ -355,9 +565,14 @@ object SourceClients {
         }
         if (items.isEmpty()) return null
 
-        val wantExt = if (entryType == EntryType.KERNELSU_MODULE) ".zip" else ".apk"
-        val extFiltered = items.filter { it.second.endsWith(wantExt, ignoreCase = true) }
-            .ifEmpty { items }
+        val extFiltered = if (entryType == EntryType.KERNELSU_MODULE) {
+            items.filter { it.second.endsWith(".zip", ignoreCase = true) }
+        } else {
+            items.filter {
+                it.second.endsWith(".apk", ignoreCase = true) ||
+                    it.second.endsWith(".apks", ignoreCase = true)
+            }
+        }.ifEmpty { items }
 
         // 1. Ordered user search/regex filters (priority 1 -> 2 -> 3), regex with literal fallback
         val activePatterns = assetRegexes.filter { it.isNotBlank() }
@@ -789,7 +1004,7 @@ object SourceClients {
         val keywords = record.orderedSearchPatterns()
         val preferredModder = record.preferredModder.ifBlank { rule?.preferModder.orEmpty() }
         val spoilerHint = rule?.spoilerHint.orEmpty()
-        val requireModKw = rule?.requireModKeywords ?: false
+        val requireModKw = rule?.requireModKeywords ?: true
         val maxTailPages = (rule?.scanLastPages ?: 7).coerceIn(1, 10)
 
         // Stage 1: Parse header (prioritizing «Модификации» spoiler over «Прошлые версии»)
@@ -866,12 +1081,68 @@ object SourceClients {
             )
         }
 
-        val (topHeader, topRecent) = FourPdaParser.selectTopCandidates(headerAll, recentAll, maxHeader = 5, maxRecent = 5)
+        val (rawTopHeader, topRecent) = FourPdaParser.selectTopCandidates(headerAll, recentAll, maxHeader = 5, maxRecent = 5)
+        // Pre-resolve up to 2 matched versionless header `findpost` links (updatable mod posts like 2GIS «Мод5»)
+        // so their real version, attachment filename, and author compete fairly against tail-page posts.
+        var preResolvedCount = 0
+        val topHeader = if (cookie.isNotBlank() && keywords.isNotEmpty()) {
+            rawTopHeader.map { c ->
+                if (preResolvedCount < 2 &&
+                    c.matchedPattern &&
+                    c.version.isBlank() &&
+                    c.downloadUrl.isBlank() &&
+                    c.postUrl.isNotBlank()
+                ) {
+                    preResolvedCount++
+                    val postHtml = executeGet(c.postUrl, cookie = cookie).getOrNull()
+                    if (postHtml != null) {
+                        val (pVer, pDl) = FourPdaParser.extractBestAttachmentFromPostHtml(
+                            html = postHtml,
+                            targetPostId = c.postId,
+                            patterns = keywords,
+                            preferredAbi = preferredAbi,
+                            deviceSdk = deviceSdk
+                        )
+                        val pAuthor = c.author.ifBlank { FourPdaParser.extractPostAuthor(postHtml, c.postId) }
+                        val pFile = pDl?.let { FourPdaParser.decodeFileName(it.substringAfterLast('/')) }.orEmpty()
+                        val (newScore, newMatched) = FourPdaParser.scoreCandidate(
+                            text = c.title,
+                            fileName = pFile,
+                            author = pAuthor,
+                            origin = c.origin,
+                            version = pVer.orEmpty(),
+                            patterns = keywords,
+                            preferredAbi = preferredAbi,
+                            preferredModder = preferredModder,
+                            installedVersion = record.installedVersion,
+                            requireModKeywords = requireModKw,
+                            deviceSdk = deviceSdk
+                        )
+                        c.copy(
+                            version = pVer.orEmpty(),
+                            downloadUrl = pDl.orEmpty(),
+                            author = pAuthor,
+                            score = maxOf(c.score, newScore),
+                            matchedPattern = c.matchedPattern || newMatched
+                        )
+                    } else c
+                } else c
+            }
+        } else rawTopHeader
+
         cachedFourPdaCandidates[record.id] = topHeader to topRecent
 
         val eligible = (topHeader + topRecent)
-            .filter { (keywords.isEmpty() || it.matchedPattern) && it.score >= 0 }
-        val best = eligible.minWithOrNull(FourPdaParser.candidateDescComparator)
+            .filter { (keywords.isEmpty() || it.matchedPattern) && it.score >= -100 }
+        val newerEligible = if (record.installedVersion.isNotBlank()) {
+            eligible.filter {
+                it.version.isNotBlank() &&
+                    !FourPdaParser.isPlaceholderVersion(it.version) &&
+                    VersionComparator.isNewer(it.version, record.installedVersion)
+            }
+        } else emptyList()
+        val best = (newerEligible.ifEmpty { eligible.filter { it.score >= 0 } })
+            .minWithOrNull(FourPdaParser.candidateDescComparator)
 
         if (best == null) {
             val hint = when {
@@ -892,7 +1163,7 @@ object SourceClients {
         }
 
         // Stage 3: If best candidate came from header `findpost`, resolve the real .apk/.zip link from that post
-        var foundVer = best.version.ifBlank { null }
+        var foundVer = best.version.takeIf { it.isNotBlank() && !FourPdaParser.isPlaceholderVersion(it) }
         var dlUrl = best.downloadUrl.ifBlank { null }
         if (dlUrl == null && best.postUrl.isNotBlank() && cookie.isNotBlank()) {
             AppLog.debug("4PDA", "${record.displayName}: resolving findpost ${best.postUrl}")

@@ -4,6 +4,9 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import ru.evilraider.upreinst.data.AppDatabase
+import ru.evilraider.upreinst.data.AppRecord
+import ru.evilraider.upreinst.data.ParserRule
+import ru.evilraider.upreinst.data.RulePackManager
 import ru.evilraider.upreinst.data.SettingsStore
 import ru.evilraider.upreinst.root.RootShell
 import ru.evilraider.upreinst.util.AppLog
@@ -20,7 +23,8 @@ data class BackupResult(
     val includesLawndesk: Boolean,
     val lawndeskError: String? = null,
     val driveUploaded: Boolean = false,
-    val driveError: String? = null
+    val driveError: String? = null,
+    val rulesCount: Int = 0
 )
 
 class BackupManager(
@@ -46,6 +50,8 @@ class BackupManager(
         val tmpLauncherTar = File(context.cacheDir, "lawndesk_$stamp.tar.gz")
         var includesLawndesk = false
         var lawndeskError: String? = null
+        val allRecords = db.getAllRecords()
+        val rulesCount = allRecords.count { it.customRule != null }
 
         try {
             if (settings.backupIncludeLawndesk) {
@@ -60,15 +66,23 @@ class BackupManager(
 
             val manifest = JSONObject().apply {
                 put("app", "UpReInst")
-                put("schemaVersion", 1)
+                put("schemaVersion", 2)
                 put("createdAtEpochMs", System.currentTimeMillis())
                 put("launcherPackage", settings.launcherPackage)
                 put("includesLawndesk", includesLawndesk)
+                put("includesRules", true)
+                put("rulesCount", rulesCount)
             }
+
+            val recordsJson = JSONArray().apply {
+                for (record in allRecords) put(record.toJson())
+            }.toString(2)
+            val rulesJson = RulePackManager.exportRulesJson(allRecords)
 
             ZipOutputStream(tmpZip.outputStream().buffered()).use { zos ->
                 putTextEntry(zos, "manifest.json", manifest.toString(2))
-                putTextEntry(zos, "records.json", db.exportRecordsJson().toString(2))
+                putTextEntry(zos, "records.json", recordsJson)
+                putTextEntry(zos, "rules.json", rulesJson)
                 putTextEntry(zos, "settings.json", settings.exportToJson().toString(2))
                 if (includesLawndesk) {
                     zos.putNextEntry(ZipEntry("lawndesk.tar.gz"))
@@ -93,7 +107,10 @@ class BackupManager(
             runCatching { old.delete() }
         }
         settings.lastBackupEpochMs = System.currentTimeMillis()
-        AppLog.log("Backup", "Local ZIP created: ${zipFile.name} (${zipFile.length() / 1024} KB), lawndesk=$includesLawndesk")
+        AppLog.log(
+            "Backup",
+            "Local ZIP created: ${zipFile.name} (${zipFile.length() / 1024} KB), rules=$rulesCount, lawndesk=$includesLawndesk"
+        )
 
         var driveOk = false
         var driveErr: String? = null
@@ -112,13 +129,15 @@ class BackupManager(
             includesLawndesk = includesLawndesk,
             lawndeskError = lawndeskError,
             driveUploaded = driveOk,
-            driveError = driveErr
+            driveError = driveErr,
+            rulesCount = rulesCount
         )
     }
 
     fun restoreFromZip(zipFile: File, restoreLawndesk: Boolean): Result<String> = runCatching {
         require(zipFile.exists()) { "Файл бэкапа не найден" }
         var restoredRecords = 0
+        var restoredRules = 0
         var lawndeskStatus = "не восстанавливался"
 
         ZipFile(zipFile).use { zf ->
@@ -127,6 +146,16 @@ class BackupManager(
             val recordsText = zf.getInputStream(recordsEntry).bufferedReader().use { it.readText() }
             val arr = JSONArray(recordsText)
             restoredRecords = db.importRecordsJson(arr)
+
+            zf.getEntry("rules.json")?.let { re ->
+                val rulesText = zf.getInputStream(re).bufferedReader().use { it.readText() }
+                val parsedRules = runCatching { RulePackManager.parseRulesJson(rulesText) }.getOrDefault(emptyList())
+                val toApply = filterRulesNeedingRestore(parsedRules, db.getAllRecords())
+                if (toApply.isNotEmpty()) {
+                    RulePackManager.importRulesIntoDb(toApply, db)
+                }
+            }
+            restoredRules = db.getAllRecords().count { it.customRule != null }
 
             zf.getEntry("settings.json")?.let { se ->
                 val settingsText = zf.getInputStream(se).bufferedReader().use { it.readText() }
@@ -158,7 +187,7 @@ class BackupManager(
             }
         }
 
-        val summary = "Восстановлено записей: $restoredRecords • Лаунчер: $lawndeskStatus"
+        val summary = "Восстановлено записей: $restoredRecords • Правил: $restoredRules • Лаунчер: $lawndeskStatus"
         AppLog.log("Backup", summary)
         summary
     }
@@ -167,5 +196,31 @@ class BackupManager(
         zos.putNextEntry(ZipEntry(name))
         zos.write(content.toByteArray(Charsets.UTF_8))
         zos.closeEntry()
+    }
+
+    companion object {
+        /**
+         * Returns only those rules from `rules.json` that are missing or differ from the rules
+         * already restored via `records.json`, so identical records keep their exact runtime state.
+         */
+        internal fun filterRulesNeedingRestore(
+            rules: List<ParserRule>,
+            currentRecords: List<AppRecord>
+        ): List<ParserRule> {
+            if (rules.isEmpty()) return emptyList()
+            return rules.filter { rule ->
+                val match = currentRecords.firstOrNull { rec ->
+                    rule.targetRecordId.isNotBlank() && rec.id == rule.targetRecordId
+                } ?: currentRecords.firstOrNull { rec ->
+                    rule.packageOrModuleId.isNotBlank() &&
+                        rec.packageOrModuleId.equals(rule.packageOrModuleId, ignoreCase = true)
+                } ?: currentRecords.firstOrNull { rec ->
+                    rule.sourceUrl.isNotBlank() &&
+                        rec.sourceUrl.equals(rule.sourceUrl, ignoreCase = true)
+                }
+                val normalizedExisting = match?.let { RulePackManager.syncRuleWithRecord(it) } ?: return@filter true
+                normalizedExisting != rule
+            }
+        }
     }
 }

@@ -129,7 +129,10 @@ data class AppRecord(
 ) {
     /** True for any personal LLM app (fork or non-fork smali/custom edit). */
     val isLlm: Boolean
-        get() = isLlmFork || upstreamRepo.isNotBlank()
+        get() = isLlmFork ||
+            upstreamRepo.isNotBlank() ||
+            forkRepo.startsWith("evil-raider/", ignoreCase = true) ||
+            sourceUrl.contains("github.com/evil-raider/", ignoreCase = true)
 
     val effectiveIsFork: Boolean
         get() = isLlm
@@ -209,7 +212,9 @@ data class AppRecord(
     }
 
     fun supportsRootAutoInstall(): Boolean =
-        sourceType.supportsAutoInstall || (customRule?.enabled == true && customRule.hasHtmlSelectors())
+        sourceType.supportsAutoInstall ||
+            (customRule?.enabled == true && customRule.hasHtmlSelectors()) ||
+            ru.evilraider.upreinst.net.SourceClients.extractGitHubTreeRef(effectiveOpenUrl()) != null
 
     fun shouldAppearInManualQueue(): Boolean {
         if (isExcluded) return false

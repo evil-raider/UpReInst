@@ -36,10 +36,11 @@ data class FourPdaCandidate(
 object FourPdaParser {
 
     val TRUSTED_MODDERS = listOf(
-        "balatan", "kirlif", "derrin", "mixroot", "blackviper", "котфуций", "kotf",
+        "balatan", "kirlif", "derrin", "mixroot", "blackviper", "black viper", "котфуций", "kotf",
         "vadj", "youarefinished", "alex.strannik", "litemod", "tryroom", "stanner",
         "rbmods", "dva", "zmod", "furrex", "srajawwal09", "dmitrysanich", "wstxda",
-        "ajeethk", "shawon2901", "lunadev", "niks255", "trumods", "wstproject"
+        "ajeethk", "shawon2901", "lunadev", "niks255", "trumods", "wstproject",
+        "nurik", "number one", "applicazionicr", "runner24", "cmaptoc", "pabushabi"
     )
 
     private val NON_CONTENT_REGEX = Regex(
@@ -66,8 +67,13 @@ object FourPdaParser {
         """((?:https?:)?//4pda\.to/forum/dl/post/\d+/[^"'\s<>?#]+\.(?:apk|zip))(?=["'\s<>?#]|$)""",
         RegexOption.IGNORE_CASE
     )
+    private val DL_ANCHOR_REGEX = Regex(
+        """<a\b[^>]*href=["'](?:https?:)?//4pda\.to/forum/dl/post/\d+/[^"']+["'][^>]*>[\s\S]*?</a>""",
+        RegexOption.IGNORE_CASE
+    )
+    private val PLACEHOLDER_VER_REGEX = Regex("""^9{3,}(?:\.\d+)+$""")
     private val MOD_BY_REGEX = Regex("""(?:mod(?:ded)?\s+by|мод\s+от)\s+([A-Za-zА-Яа-яЁё0-9_.\-]{2,28})""", RegexOption.IGNORE_CASE)
-    private val PAREN_AUTHOR_REGEX = Regex("""\(([A-Za-zА-Яа-яЁё0-9_.\s🐾\-]{2,32})\)\s*$""")
+    private val PAREN_AUTHOR_REGEX = Regex("""\(([^()<>]{2,36})\)\s*$""")
     private val MOD_SPOILER_REGEX = Regex("""модификац|моды|(?<![а-яё])мод(?![а-яё])|сборк|\bmods?\b|patched|\bpro\b|premium""", RegexOption.IGNORE_CASE)
     private val ARCHIVE_SPOILER_REGEX = Regex("""прошл|архив|стар|до\s+\d+""", RegexOption.IGNORE_CASE)
     private val MOD_KEYWORDS_REGEX = Regex(
@@ -184,8 +190,8 @@ object FourPdaParser {
                     .substringAfterLast("<br />")
                     .substringAfterLast("</div>")
                 val ctxPlain = toPlainText("$lineBefore $linkText")
-                val version = VersionComparator.extractFirstVersion(toPlainText(lineBefore))
-                    ?: VersionComparator.extractFirstVersion(linkText)
+                val version = extractNonPlaceholderVersion(toPlainText(lineBefore))
+                    ?: extractNonPlaceholderVersion(linkText)
                     ?: ""
                 val author = extractAuthor(ctxPlain, linkText)
                 val postUrl = if (topicId.isNotBlank()) {
@@ -228,8 +234,8 @@ object FourPdaParser {
                 val fileName = decodeFileName(dlUrl.substringAfterLast('/'))
                 val beforeStart = (m.range.first - 200).coerceAtLeast(0)
                 val ctxPlain = toPlainText(body.substring(beforeStart, (m.range.last + 120).coerceAtMost(body.length)))
-                val version = VersionComparator.extractFirstVersion(fileName)
-                    ?: VersionComparator.extractFirstVersion(ctxPlain)
+                val version = extractNonPlaceholderVersion(fileName)
+                    ?: extractNonPlaceholderVersion(ctxPlain)
                     ?: ""
                 val author = extractAuthor(ctxPlain, fileName)
                 val (score, matched) = scoreCandidate(
@@ -296,6 +302,13 @@ object FourPdaParser {
             if (dlMatches.isEmpty()) continue
 
             val plainBody = toPlainText(noQuoteBody)
+            // In multi-attachment posts (e.g. 3 different apps in 1 post), strip `/dl/post/` anchors
+            // from shared post context so one attachment's filename does not match sibling attachments.
+            val sharedContext = if (dlMatches.size > 1) {
+                toPlainText(noQuoteBody.replace(DL_ANCHOR_REGEX, " "))
+            } else {
+                plainBody
+            }
             val postUrl = if (topicId.isNotBlank()) {
                 "https://4pda.to/forum/index.php?showtopic=$topicId&view=findpost&p=$postId"
             } else ""
@@ -303,12 +316,12 @@ object FourPdaParser {
             for (m in dlMatches) {
                 val dlUrl = normalizeUrl(m.groupValues[1])
                 val fileName = decodeFileName(dlUrl.substringAfterLast('/'))
-                val version = VersionComparator.extractFirstVersion(fileName)
-                    ?: VersionComparator.extractFirstVersion(plainBody)
+                val version = extractNonPlaceholderVersion(fileName)
+                    ?: extractNonPlaceholderVersion(sharedContext)
                     ?: ""
-                val resolvedAuthor = author.ifBlank { extractAuthor(plainBody, fileName) }
+                val resolvedAuthor = author.ifBlank { extractAuthor(sharedContext, fileName) }
                 val (score, matched) = scoreCandidate(
-                    text = plainBody,
+                    text = sharedContext,
                     fileName = fileName,
                     author = resolvedAuthor,
                     origin = CandidateOrigin.RECENT_POST,
@@ -324,7 +337,7 @@ object FourPdaParser {
                     FourPdaCandidate(
                         origin = CandidateOrigin.RECENT_POST,
                         version = version,
-                        title = fileName.ifBlank { plainBody.take(80) }.take(100),
+                        title = fileName.ifBlank { sharedContext.take(80) }.take(100),
                         author = resolvedAuthor,
                         date = date,
                         postId = postId,
@@ -372,9 +385,10 @@ object FourPdaParser {
             .toList()
         if (dlList.isEmpty()) return null to null
 
+        val fallbackBodyVer = extractNonPlaceholderVersion(toPlainText(scoped.replace(DL_ANCHOR_REGEX, " ")))
         val scored = dlList.map { url ->
             val fname = decodeFileName(url.substringAfterLast('/'))
-            val ver = VersionComparator.extractFirstVersion(fname).orEmpty()
+            val ver = extractNonPlaceholderVersion(fname) ?: fallbackBodyVer.orEmpty()
             val (sc, _) = scoreCandidate(
                 text = fname,
                 fileName = fname,
@@ -394,6 +408,31 @@ object FourPdaParser {
         }
         val best = scored.maxByOrNull { it.third } ?: return null to null
         return best.second to best.first
+    }
+
+    fun extractPostAuthor(html: String, targetPostId: Long): String {
+        if (targetPostId <= 0L) return ""
+        val clean = stripNonContent(html)
+        val hit = clean.split(POST_SPLIT_REGEX).drop(1).firstOrNull {
+            DATA_POST_REGEX.find(it)?.groupValues?.getOrNull(1)?.toLongOrNull() == targetPostId
+        } ?: return ""
+        return POST_NICK_REGEX.find(hit)?.groupValues?.getOrNull(1)?.let { toPlainText(it) }.orEmpty()
+    }
+
+    internal fun isPlaceholderVersion(ver: String?): Boolean =
+        !ver.isNullOrBlank() && PLACEHOLDER_VER_REGEX.matches(ver.trim())
+
+    internal fun extractNonPlaceholderVersion(text: String?): String? {
+        if (text.isNullOrBlank()) return null
+        var remaining: String = text
+        repeat(4) {
+            val v = VersionComparator.extractFirstVersion(remaining) ?: return null
+            if (!isPlaceholderVersion(v)) return v
+            val idx = remaining.indexOf(v)
+            if (idx < 0) return null
+            remaining = remaining.substring(idx + v.length)
+        }
+        return null
     }
 
     fun scoreCandidate(
@@ -507,20 +546,27 @@ object FourPdaParser {
             }
         }
 
-        // 7) Beta/alpha/debug penalty unless requested
+        // 7) Beta/alpha/debug and clone penalty unless requested
         val wantsBeta = activePatterns.any { BETA_ALPHA_DEBUG_REGEX.containsMatchIn(it) } ||
             BETA_ALPHA_DEBUG_REGEX.containsMatchIn(installedVersion)
         if (!wantsBeta && BETA_ALPHA_DEBUG_REGEX.containsMatchIn("$fileName $text".take(120))) {
             score -= 40
         }
+        val cloneRx = Regex("""(?i)(?:\bclon(?:e)?\b|[-_.]clon(?:e)?\b|(?<![а-яё])клон(?![а-яё]))""")
+        val wantsClone = activePatterns.any { cloneRx.containsMatchIn(it) } ||
+            cloneRx.containsMatchIn(installedVersion)
+        if (!wantsClone && cloneRx.containsMatchIn("$fileName $text".take(160))) {
+            score -= 90
+        }
 
-        // 8) Version freshness vs installedVersion
+        // 8) Version freshness vs installedVersion (strong penalty on older versions so archived
+        // entries of a primary modder never crowd out newer updates from a secondary modder)
         if (version.isNotBlank() && installedVersion.isNotBlank()) {
             val cmp = VersionComparator.compare(version, installedVersion)
             score += when {
-                cmp > 0 -> 40
+                cmp > 0 -> 120
                 cmp == 0 -> 0
-                else -> -30
+                else -> -200
             }
         } else if (version.isNotBlank()) {
             score += 10
@@ -599,12 +645,23 @@ object FourPdaParser {
         return sections
     }
 
-    private fun extractAuthor(context: String, title: String): String {
+    private val NON_AUTHOR_LABELS = setOf(
+        "ml", "gp", "nodpi", "pro", "mod", "paid", "plus", "full", "rus", "ru", "en", "en,ru", "en-ru", "wearos"
+    )
+
+    internal fun extractAuthor(context: String, title: String): String {
         MOD_BY_REGEX.find(context)?.groupValues?.getOrNull(1)?.trim()?.let { if (it.length >= 2) return it }
         PAREN_AUTHOR_REGEX.find(title.trim())?.groupValues?.getOrNull(1)?.trim()?.let { candidate ->
-            val cleaned = candidate.replace("🐾", "").trim()
-            if (cleaned.length >= 2 && !cleaned.startsWith("Android", true) && !cleaned.startsWith("arm", true) &&
-                !cleaned.all { it.isDigit() || it == '.' || it == '+' || it == '-' || it == ' ' }
+            val cleaned = candidate
+                .replace(Regex("""[^\p{L}\p{N}_.\s',\-]"""), "")
+                .replace(WS_REGEX, " ")
+                .trim()
+            if (cleaned.length >= 2 &&
+                cleaned.lowercase() !in NON_AUTHOR_LABELS &&
+                !cleaned.startsWith("Android", true) &&
+                !cleaned.startsWith("arm", true) &&
+                !cleaned.startsWith("build", true) &&
+                !cleaned.all { it.isDigit() || it == '.' || it == '+' || it == '-' || it == ' ' || it == 'b' }
             ) {
                 return cleaned
             }
