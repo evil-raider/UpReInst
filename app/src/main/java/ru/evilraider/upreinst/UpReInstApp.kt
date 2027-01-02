@@ -40,6 +40,7 @@ class UpReInstApp : Application() {
     override fun onCreate() {
         super.onCreate()
         settings = SettingsStore(this)
+        OperationStatusManager.lastAutoRefreshAtMs = settings.lastAutoRefreshEpochMs
         AppLog.init(this, settings.detailedLoggingEnabled)
         ru.evilraider.upreinst.net.SourceClients.proxySettingsProvider = { settings }
         db = AppDatabase(this).also { it.attachSettings(settings) }
@@ -75,14 +76,20 @@ class UpReInstApp : Application() {
         })
     }
 
+    fun recordAutoRefreshTimestamp(epochMs: Long = System.currentTimeMillis()) {
+        settings.lastAutoRefreshEpochMs = epochMs
+        OperationStatusManager.lastAutoRefreshAtMs = epochMs
+    }
+
     fun triggerAutoRefreshOnOpenIfNeeded(force: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (!force && (now - OperationStatusManager.lastAutoRefreshAtMs) < 15_000L) return
+        val lastRefreshMs = maxOf(settings.lastAutoRefreshEpochMs, OperationStatusManager.lastAutoRefreshAtMs)
+        if (!force && !shouldTriggerAutoRefresh(now, lastRefreshMs)) return
         if (OperationStatusManager.state.value.isRunning) return
         val q = db.queueFlow.value
         if (q.active && !q.paused && q.awaitingReturn) return
 
-        OperationStatusManager.lastAutoRefreshAtMs = now
+        recordAutoRefreshTimestamp(now)
         appScope.launch {
             warmUpJob?.join()
             OperationStatusManager.runOperation(
@@ -105,7 +112,7 @@ class UpReInstApp : Application() {
                     val ready = active.count { it.hasAutoUpdateReady }
                     val manual = active.count { it.shouldAppearInManualQueue() && it.lastError.isBlank() }
                     val errs = active.count { it.lastError.isNotBlank() }
-                    OperationStatusManager.lastAutoRefreshAtMs = System.currentTimeMillis()
+                    recordAutoRefreshTimestamp()
                     OperationOutcome(
                         headline = "Проверено: ${all.size} • Обнова: $ready • Проверь: $manual • Сбоев: $errs",
                         hasError = errs > 0
@@ -129,6 +136,21 @@ class UpReInstApp : Application() {
                 filter,
                 androidx.core.content.ContextCompat.RECEIVER_EXPORTED
             )
+        }
+    }
+
+    companion object {
+        const val AUTO_REFRESH_MIN_INTERVAL_MS: Long = 24L * 60L * 60L * 1000L
+
+        internal fun shouldTriggerAutoRefresh(
+            nowMs: Long,
+            lastRefreshMs: Long,
+            minIntervalMs: Long = AUTO_REFRESH_MIN_INTERVAL_MS
+        ): Boolean {
+            if (lastRefreshMs <= 0L) return true
+            val elapsed = nowMs - lastRefreshMs
+            if (elapsed < 0L) return true
+            return elapsed >= minIntervalMs
         }
     }
 }

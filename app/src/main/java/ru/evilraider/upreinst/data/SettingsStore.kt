@@ -215,6 +215,10 @@ class SettingsStore(context: Context) {
         get() = prefs.getLong(K_LAST_DRIVE_BACKUP, 0L)
         set(value) = prefs.edit().putLong(K_LAST_DRIVE_BACKUP, value).apply()
 
+    var lastAutoRefreshEpochMs: Long
+        get() = prefs.getLong(K_LAST_AUTO_REFRESH, 0L)
+        set(value) = prefs.edit().putLong(K_LAST_AUTO_REFRESH, value).apply()
+
     // Google Drive (Google Play Services AuthorizationClient)
     var driveConnected: Boolean
         get() = prefs.getBoolean(K_DRIVE_CONNECTED, false)
@@ -346,6 +350,7 @@ class SettingsStore(context: Context) {
         private const val K_LAST_MANUAL_NOTIFY = "last_manual_notify"
         private const val K_LAST_BACKUP = "last_backup"
         private const val K_LAST_DRIVE_BACKUP = "last_drive_backup"
+        private const val K_LAST_AUTO_REFRESH = "last_auto_refresh"
         private const val K_DRIVE_CONNECTED = "drive_connected"
         private const val K_DRIVE_FOLDER_ID = "drive_folder_id"
         private const val K_DRIVE_EMAIL = "drive_email"

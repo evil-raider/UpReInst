@@ -1508,4 +1508,23 @@ class UpReInstUnitTest {
         val ghUp = AppRecord("u3", "Fork", upstreamRepo = "FossifyOrg/Gallery", latestUpstreamVersion = "1.4.0")
         assertEquals("https://github.com/FossifyOrg/Gallery/releases/tag/1.4.0", ghUp.upstreamCompareUrl())
     }
+
+    @Test
+    fun autoRefreshOnOpenThrottledToOncePer24Hours() {
+        val dayMs = 24L * 60L * 60L * 1000L
+        assertEquals(dayMs, UpReInstApp.AUTO_REFRESH_MIN_INTERVAL_MS)
+
+        val t0 = 1_700_000_000_000L
+        // Never refreshed yet -> trigger
+        assertTrue(UpReInstApp.shouldTriggerAutoRefresh(nowMs = t0, lastRefreshMs = 0L))
+        // Immediately / after screen off-on / 23h59m59s later -> do not trigger
+        assertFalse(UpReInstApp.shouldTriggerAutoRefresh(nowMs = t0, lastRefreshMs = t0))
+        assertFalse(UpReInstApp.shouldTriggerAutoRefresh(nowMs = t0 + 30_000L, lastRefreshMs = t0))
+        assertFalse(UpReInstApp.shouldTriggerAutoRefresh(nowMs = t0 + dayMs - 1L, lastRefreshMs = t0))
+        // Exactly 24h later and beyond -> trigger
+        assertTrue(UpReInstApp.shouldTriggerAutoRefresh(nowMs = t0 + dayMs, lastRefreshMs = t0))
+        assertTrue(UpReInstApp.shouldTriggerAutoRefresh(nowMs = t0 + dayMs + 60_000L, lastRefreshMs = t0))
+        // Clock moved backwards -> allow trigger rather than stalling forever
+        assertTrue(UpReInstApp.shouldTriggerAutoRefresh(nowMs = t0 - 1_000L, lastRefreshMs = t0))
+    }
 }

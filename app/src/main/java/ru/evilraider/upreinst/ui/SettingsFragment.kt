@@ -176,7 +176,7 @@ class SettingsFragment : Fragment() {
                 val ready = active.count { it.hasAutoUpdateReady }
                 val up = active.count { it.upstreamUpdateAvailable }
                 val errs = active.count { it.lastError.isNotBlank() }
-                OperationStatusManager.lastAutoRefreshAtMs = System.currentTimeMillis()
+                app.recordAutoRefreshTimestamp()
                 OperationOutcome(
                     "Проверено: ${all.size} • Обнова: $ready • Форки: $up • Сбоев: $errs",
                     hasError = errs > 0

@@ -166,7 +166,7 @@ class AppsFragment : Fragment() {
                         val ready = active.count { it.hasAutoUpdateReady }
                         val manual = active.count { it.shouldAppearInManualQueue() && it.lastError.isBlank() }
                         val errs = active.count { it.lastError.isNotBlank() }
-                        ru.evilraider.upreinst.util.OperationStatusManager.lastAutoRefreshAtMs = System.currentTimeMillis()
+                        app.recordAutoRefreshTimestamp()
                         ru.evilraider.upreinst.util.OperationOutcome(
                             headline = "Проверено: ${all.size} • Обнова: $ready • Проверь: $manual • Сбоев: $errs",
                             hasError = errs > 0
